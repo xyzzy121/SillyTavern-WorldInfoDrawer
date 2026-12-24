@@ -22,6 +22,7 @@ import { Settings, SORT, SORT_DIRECTION } from './shared/settings.js';
 import { initSplitter } from './drawer.splitter.js';
 import { initEditorPanel } from './editor-panel/editor-panel.js';
 import { initBookBrowser } from './book-browser/book-browser.js';
+import { connectPrimaryLorebooks } from './book-browser/primary-lorebooks.js';
 import { initEntryManager } from './entry-manager/entry-manager.js';
 import {
   METADATA_NAMESPACE,
@@ -240,6 +241,7 @@ const wireWorldEntrySelectionContext = ({
 
 const buildAndAttachDrawerDom = ({
   dom,
+  primaryLorebooks,
   cache,
   activationBlock,
   activationBlockParent,
@@ -305,6 +307,8 @@ const buildAndAttachDrawerDom = ({
   wireMobileBackButton({ dom, editorPanelApi, getCurrentEditor, mobileBackBtn });
 
   const listPanelApi = initBookBrowser({
+    primaryLorebooks,
+    isPrimaryBookHidden: primaryLorebooks.isHidden,
     getCurrentEditor,
     Settings,
     METADATA_NAMESPACE,
@@ -438,6 +442,7 @@ const wireCloseButton = ({ dom, drawerContent }) => {
 };
 
 const registerUnloadCleanup = ({
+  primaryLorebooks,
   removeKeyboardShortcuts,
   observerCleanup,
   editorPanelApiRef,
@@ -448,6 +453,7 @@ const registerUnloadCleanup = ({
     'beforeunload',
     () => {
       removeKeyboardShortcuts();
+      primaryLorebooks.cleanup();
       observerCleanup.cleanup();
       editorPanelApiRef.current?.cleanup?.();
       wiHandlerApi.cleanup?.();
@@ -497,6 +503,7 @@ const mountDrawerUI = ({
   });
 
   document.body.classList.add(DRAWER_ACTIVE_CLASS);
+  const primaryLorebooks = connectPrimaryLorebooks(context.eventSource);
   const {
     drawerContent,
     listPanelApi,
@@ -505,6 +512,7 @@ const mountDrawerUI = ({
     restoreSplitterForCurrentLayout,
   } = buildAndAttachDrawerDom({
     dom,
+    primaryLorebooks,
     cache,
     activationBlock,
     activationBlockParent,
@@ -553,6 +561,7 @@ const mountDrawerUI = ({
   });
 
   registerUnloadCleanup({
+    primaryLorebooks,
     removeKeyboardShortcuts,
     observerCleanup,
     editorPanelApiRef,

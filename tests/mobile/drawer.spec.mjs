@@ -58,6 +58,7 @@ test('failed save preserves draft on Back, close, rotation and guarded navigatio
   await expect(title).toBeVisible();
   await expect(page.locator('#toast-container')).toContainText('Unsaved edits');
   await page.getByRole('button', { name: 'Close World Info', exact: true }).tap();
+  await expect(page.locator('.stwid--body[data-extension-src]')).toBeHidden();
   await openDrawer(page);
   await expect(title).toHaveValue('Unsaved mobile draft');
   for (const width of [767, 769, 1001, 999]) {

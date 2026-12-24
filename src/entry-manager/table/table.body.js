@@ -12,33 +12,44 @@ const ROW_BUILD_BATCH_SIZE = 50;
 // Exported for tests only — a failed save is invisible to callers (enqueueSave
 // always resolves), so the failure path is covered directly. Everything inside
 // the extension still reaches this through buildTableBody().
-export function createBookSaveSerializer(saveWorldInfo, buildSavePayload) {
+export function createBookSaveSerializer(saveWorldInfo, buildSavePayload, canSaveBook = () => true) {
   const inFlightByBook = new Map();
-
-  const pendingByBook = new Set();
+  const pendingByBook = new Map();
+  const reportFailure = (bookName, err) => {
+    console.error('[WorldInfoDrawer] Entry Manager save failed for book:', bookName, err);
+    toastr.error(`Failed to save "${bookName}" — the last edit may not have been kept.`);
+  };
 
   async function runSave(bookName) {
     do {
+      const payload = pendingByBook.get(bookName);
       pendingByBook.delete(bookName);
       try {
-        await saveWorldInfo(bookName, buildSavePayload(bookName), true);
+        if (await saveWorldInfo(bookName, payload, true) === false) throw new Error('Save was declined.');
       } catch (err) {
-        console.error('[WorldInfoDrawer] Entry Manager save failed for book:', bookName, err);
-        toastr.error(`Failed to save "${bookName}" — the last edit may not have been kept.`);
+        reportFailure(bookName, err);
       }
     } while (pendingByBook.has(bookName));
     inFlightByBook.delete(bookName);
   }
 
   return async function enqueueSave(bookName) {
-    if (inFlightByBook.has(bookName)) {
-      pendingByBook.add(bookName);
-      await inFlightByBook.get(bookName);
-    } else {
-      const savePromise = runSave(bookName);
-      inFlightByBook.set(bookName, savePromise);
-      await savePromise;
+    // Snapshot the latest accepted edit while its book is eligible. A later
+    // scope switch cannot revoke it or add hidden changes to the payload.
+    if (!canSaveBook(bookName)) return false;
+    try {
+      pendingByBook.set(bookName, buildSavePayload(bookName));
+    } catch (err) {
+      reportFailure(bookName, err);
+      return false;
     }
+    let active = inFlightByBook.get(bookName);
+    if (!active) {
+      active = {};
+      inFlightByBook.set(bookName, active);
+      active.promise = runSave(bookName);
+    }
+    await active.promise;
   };
 }
 
@@ -95,7 +106,16 @@ export async function buildTableBody({
   dom.order.tbody = tbody;
   dom.order.selection = { tbody, counter: createSelectionCounter() };
 
-  const enqueueSave = createBookSaveSerializer(saveWorldInfo, buildSavePayload);
+  // Keep one per-book queue across table replacements and reject new work
+  // from stale controls before their listeners can mutate the cache.
+  const queue = dom.order.saveQueue ??= createBookSaveSerializer(saveWorldInfo, buildSavePayload, dom.order.canSaveBook);
+  const current = () => isRenderCurrent() && dom.order.tbody === tbody;
+  const enqueueSave = (name) => current() ? queue(name) : Promise.resolve(false);
+  const guard = (event) => {
+    const book = event.target.closest('tr[data-book]')?.getAttribute('data-book');
+    if (!current() || (book && dom.order.canSaveBook?.(book) === false)) event.stopImmediatePropagation();
+  };
+  for (const type of ['change', 'click']) tbody.addEventListener(type, guard, true);
   const { enabledToggleTemplate, strategyTemplate, positionTemplate } = getEntryEditTemplates();
   const characterFilterIndex = createCharacterFilterIndex();
   const optionLabels = (select) => {

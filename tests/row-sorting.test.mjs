@@ -41,7 +41,7 @@ class Element {
   fire(name) { this.listeners.get(name)?.({ preventDefault() {}, stopPropagation() {} }); }
 }
 
-async function harness({ sort = 'title', direction = 'ascending', confirm = async () => 1, popupAvailable = true } = {}) {
+async function harness({ sort = 'title', direction = 'ascending', confirm = async () => 1, popupAvailable = true, save } = {}) {
   const calls = { saves: [], mirrors: [], prompts: [], errors: [], destroy: 0 };
   let current = true;
   let sortableOptions;
@@ -93,7 +93,7 @@ async function harness({ sort = 'title', direction = 'ascending', confirm = asyn
   const api = module.namespace.setupEntryManagerSorting({
     tbody, dom, cache, entryManagerState: state,
     isRenderCurrent: () => current,
-    enqueueSave: async (book) => calls.saves.push(book),
+    enqueueSave: async (book) => { calls.saves.push(book); return save?.(book); },
     setEntryManagerSort: (sort, direction) => Object.assign(state, { sort, direction }),
     SORT: { CUSTOM: 'custom' }, SORT_DIRECTION: { ASCENDING: 'ascending' },
     getSortableDelay: () => 750, $: () => sortable,
@@ -133,6 +133,31 @@ test('ascending Custom reorder saves UID zero and mirrors every changed index wi
   assert.deepEqual(h.calls.mirrors.map(({ fields }) => fields), [['displayIndex'], ['displayIndex']]);
   assert.equal(h.calls.prompts.length, 0);
 });
+
+for (const invalidation of ['hidden', 'replaced']) {
+  test(`reorder leaves the next book and its shadow untouched when ${invalidation} during a save`, async () => {
+    const gate = deferred();
+    const h = await harness({ sort: 'custom', save: () => gate.promise });
+    h.cache.Other = { entries: {} };
+    for (const uid of [2, 3]) {
+      h.rows[uid].setAttribute('data-book', 'Other');
+      h.cache.Other.entries[uid] = h.cache.Book.entries[uid];
+      delete h.cache.Book.entries[uid];
+    }
+    const operation = h.api.updateCustomOrderFromDom(() => h.tbody.append(h.rows[0]));
+    assert.deepEqual(h.calls.saves, ['Book']);
+    assert.deepEqual(h.indices(), [1, 0]);
+    const otherIndices = () => Object.values(h.cache.Other.entries).map(entry => entry.extensions.display_index);
+    assert.deepEqual(otherIndices(), [2, 3]);
+    if (invalidation === 'hidden') h.dom.order.canSaveBook = name => name !== 'Other';
+    else h.invalidate();
+    gate.resolve();
+    await operation;
+    assert.deepEqual(otherIndices(), [2, 3]);
+    assert.deepEqual(h.calls.saves, ['Book']);
+    assert.equal(h.calls.mirrors.every(({ book }) => book === h.cache.Book), true);
+  });
+}
 
 for (const gesture of ['arrow', 'jump', 'drag']) {
   for (const accepted of [false, true]) {

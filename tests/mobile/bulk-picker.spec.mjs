@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MAIN_BOOK, LONG_BOOK, LONG_FOLDER, book, output, seedFixtures, openDrawer, readBook, assertRuntimeErrors } from './helpers.mjs';
+import { MAIN_BOOK, LONG_BOOK, LONG_FOLDER, book, output, seedFixtures, openDrawer, readBook, reloadHost, assertRuntimeErrors } from './helpers.mjs';
 
 const SECOND_BOOK = 'Mobile QA — Book 02';
 const UNSELECTED_BOOK = 'Mobile QA — Book 03';
@@ -184,8 +184,7 @@ test('bulk picker adds selected lorebooks durably and preserves entries and unre
   }
   for (const name of [MAIN_BOOK, UNSELECTED_BOOK]) expect(await readBook(page, name)).toEqual(before.get(name));
 
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.locator('.stwid--body[data-extension-src]').waitFor({ state: 'attached' });
+  await reloadHost(page);
   await openDrawer(page);
   if (!await book(page, MAIN_BOOK).isVisible()) await folder(page).getByLabel('Collapse or expand this folder', { exact: true }).tap();
   for (const name of [LONG_BOOK, SECOND_BOOK]) {

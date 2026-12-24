@@ -138,9 +138,11 @@ const reportRowRenderError = (error) => console.warn('[STWID] Failed to render b
 const updateEntryDemand = () => booksViewSlice?.updateEntryDemand?.() ?? Promise.resolve();
 const ensureEntryVisible = async (name, uid, onPriorityRow) => {
   if (uid === null || uid === undefined || !state.cache[name]?.entries?.[uid]) return null;
-  const folderName = getFolderFromMetadata(state.cache[name].metadata);
-  if (folderName) setFolderCollapsedAndPersist(folderName, false, { transientExpand: true });
-  setBookCollapsed(name, false, { updateDemand: false });
+  if (!state.isPrimaryBookHidden?.(name)) {
+    const folderName = getFolderFromMetadata(state.cache[name].metadata);
+    if (folderName) setFolderCollapsedAndPersist(folderName, false, { transientExpand: true });
+    setBookCollapsed(name, false, { updateDemand: false });
+  }
   // Force permits navigation to an entry excluded by the current search.
   const ready = await booksViewSlice?.ensureBookRows(name, { force: true, priorityUid: uid, onPriorityRow });
   if (!ready) return null;
@@ -170,7 +172,7 @@ const openEntry = async (name, uid) => {
     }
     if (!row || !navigation.isCurrent() || openedEarly === false) return false;
     if (state.isDirtyCheck?.()) return openedEarly === true;
-    row.scrollIntoView?.({ block: 'center', inline: 'center' });
+    if (!state.isPrimaryBookHidden?.(name)) row.scrollIntoView?.({ block: 'center', inline: 'center' });
     if (openedEarly) return true;
     if (row.stwidOpenEntry) return await row.stwidOpenEntry(navigation) !== false && navigation.isCurrent();
     row.click();
@@ -819,6 +821,7 @@ const getListPanelApi = () => ({
   updateEntryDemand,
   getBookSortChoice,
   getBookVisibilityScope,
+  isPrimaryBookHidden: state.isPrimaryBookHidden,
   getSelectionState: selectionDnDSlice.getSelectionState,
   hasExpandedBooks,
   hasExpandedFolders,
@@ -887,6 +890,8 @@ const initBookBrowser = (options) => {
     deleteBook: (name, deleteOptions) => bookMenuSlice?.deleteBook(name, deleteOptions),
     download: state.download,
     getBookVisibilityScope: () => getBookVisibilityScope(),
+    isPrimaryBookHidden: state.isPrimaryBookHidden,
+    onPrimaryVisibilityChange: state.primaryLorebooks?.subscribe,
     getWorldNames: () => (state.getWorldNames ? state.getWorldNames() : state.world_names),
     getSelectedWorldInfo: () =>
       state.getSelectedWorldInfo ? state.getSelectedWorldInfo() : state.selected_world_info,

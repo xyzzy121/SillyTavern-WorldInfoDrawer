@@ -171,6 +171,29 @@ test('unmounted books search canonical data and stop after the first match', asy
   assert.equal(Object.keys(book.dom.entry).length, 0);
 });
 
+test('hidden primary books skip entry scans and use the current query on reveal', async () => {
+  const primary = makeBook(2);
+  const { controls, runtime } = await makeHarness({ Primary: primary, Visible: makeBook(1) });
+  let reads = 0;
+  const entries = primary.entries;
+  Object.defineProperty(primary, 'entries', { get() { reads++; return entries; } });
+  controls.searchEntriesCheckbox.checked = true;
+  runtime.isPrimaryBookHidden = name => name === 'Primary';
+  controls.search.value = 'absent';
+  await controls.refreshSearchFilter();
+  assert.equal(reads, 0);
+  runtime.isPrimaryBookHidden = () => false;
+  await controls.refreshSearchFilter(new Set(['Primary']));
+  assert.equal(primary.dom.root.classList.contains(filterClass), true);
+  runtime.isPrimaryBookHidden = name => name === 'Primary';
+  controls.search.value = 'needle';
+  await controls.refreshSearchFilter();
+  runtime.isPrimaryBookHidden = () => false;
+  await controls.refreshSearchFilter(new Set(['Primary']));
+  assert.equal(primary.dom.root.classList.contains(filterClass), false);
+  assert.equal(primary.dom.entry[0].root.classList.contains(filterClass), false);
+});
+
 test('scoped save refresh avoids reading unchanged books after a completed query', async () => {
   const first = makeBook(1);
   const untouched = makeBook(1);

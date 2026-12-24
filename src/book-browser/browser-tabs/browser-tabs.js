@@ -2,6 +2,7 @@ import { createSearchRow, mountSearchTabContent } from './browser-tabs.search-ta
 import {
   BOOK_VISIBILITY_MODES,
   createVisibilitySlice,
+  setupPrimaryVisibility,
   mountVisibilityTabContent,
 } from './browser-tabs.visibility-tab.js';
 import { mountSortingTabContent } from './browser-tabs.sorting-tab.js';
@@ -249,6 +250,7 @@ const createFilterBarSlice = ({
   });
   const documentClickSubscription = createDocumentClickSubscription();
   let applyTabHidden = null;
+  let primaryControl = null;
   let searchControls = null;
   const setupFilter = (bookListContainer) => {
     searchControls?.cleanup();
@@ -271,6 +273,27 @@ const createFilterBarSlice = ({
       const onDocClickCloseMenu = visibilitySlice.setupVisibilitySection(visibilityRow);
       documentClickSubscription.set(onDocClickCloseMenu);
       filter.append(builtTabBar.iconTab);
+      primaryControl?.cleanup();
+      if (runtime.primaryLorebooks) {
+        primaryControl = setupPrimaryVisibility({
+          primary: runtime.primaryLorebooks,
+          visibilityRow,
+          iconTab: builtTabBar.iconTab,
+          onChange: (revealed) => {
+            // Hidden books were skipped by search. Do not flash stale matches
+            // while the current query is being checked against revealed books.
+            for (const name of revealed) {
+              runtime.cache[name]?.dom?.root?.classList.add('stwid--filter-query');
+            }
+            runtime.applyActiveFilter({ updateFolders: false });
+            // Search cancels stale work and updates folders and row demand once.
+            void searchControls.refreshSearchFilter(revealed).catch((error) => {
+              console.error('[STWID] Failed to refresh primary lorebook visibility.', error);
+              updateFolderActiveToggles();
+            });
+          },
+        });
+      }
       runtime.applyActiveFilter?.();
       bookListContainer.append(filter);
     }
@@ -281,10 +304,13 @@ const createFilterBarSlice = ({
     for (const tabId of KNOWN_TAB_IDS) {
       applyTabHidden?.(tabId, hiddenTabs.includes(tabId));
     }
+    primaryControl?.update();
   };
 
   return {
     cleanup: () => {
+      primaryControl?.cleanup();
+      primaryControl = null;
       searchControls?.cleanup();
       searchControls = null;
       documentClickSubscription.cleanup();

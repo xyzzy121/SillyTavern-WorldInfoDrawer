@@ -70,6 +70,18 @@ for (const outcome of ['mounted', 'stale', 'canceled']) {
   });
 }
 
+test('an explicit jump to hidden UID zero opens the editor without scrolling the list', async () => {
+  const fixture = await browser();
+  fixture.state.isPrimaryBookHidden = name => name === 'A';
+  fixture.state.cache.A.dom.entry[0].root.scrollIntoView = () => assert.fail('hidden row scrolled');
+  assert.equal(await fixture.open('A', 0), true);
+  assert.deepEqual(fixture.opened, ['A']);
+  assert.equal(fixture.state.navigationBooks.size, 0);
+  fixture.state.dirty = true;
+  assert.equal(await fixture.open('A', 0), false);
+  assert.deepEqual(fixture.opened, ['A']);
+});
+
 test('a queued save replacing the entries during a cold jump opens the updated row once', async () => {
   let builds = 0;
   const fixture = await browser({

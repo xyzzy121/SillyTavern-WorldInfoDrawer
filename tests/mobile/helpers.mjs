@@ -7,9 +7,29 @@ export const LONG_FOLDER = 'Mobile folder ' + 'VeryLongFolder'.repeat(22);
 export const LONG_BOOK = "Mobile QA — L'été 東京 " + 'Long lorebook title '.repeat(8);
 export const book = (page, name = MAIN_BOOK) => page.locator('.stwid--book').filter({ has: page.locator('.stwid--head > .stwid--title', { hasText: name }) }).first();
 
+async function waitForReady(page, allowOnboarding = false) {
+  // A quiet network can precede the extension scripts and the welcome
+  // screen's recent-chat request. Wait for the host to finish that work.
+  await page.waitForFunction(allowOnboarding => {
+    if (allowOnboarding && [...document.querySelectorAll('dialog[open]')].some(
+      el => el.textContent.includes('Welcome to SillyTavern!'),
+    )) return true;
+    const ctx = window.SillyTavern?.getContext?.();
+    return ctx?.eventSource.autoFireLastArgs.has(ctx.eventTypes.APP_READY)
+      && Boolean(document.querySelector('.stwid--body[data-extension-src]:not(.stwid--state-loading)'));
+  }, allowOnboarding, { timeout: 45000 });
+  await page.waitForLoadState('networkidle');
+}
+
+export async function reloadHost(page) {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForReady(page);
+}
+
 export async function loadHost(page) {
-  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   const onboarding = page.locator('dialog[open]').filter({ hasText: 'Welcome to SillyTavern!' });
+  await waitForReady(page, true);
   if (await onboarding.count()) {
     const saved = page.waitForResponse(response => {
       if (!response.url().endsWith('/api/settings/save')) return false;
@@ -19,9 +39,8 @@ export async function loadHost(page) {
     await onboarding.locator('.popup-button-ok').click();
     await expect(onboarding).toHaveCount(0);
     await saved;
-    await page.waitForLoadState('networkidle');
+    await waitForReady(page);
   }
-  await page.locator('.stwid--body[data-extension-src]').waitFor({ state: 'attached' });
 }
 
 export async function seedFixtures(page) {
@@ -47,7 +66,7 @@ export async function seedFixtures(page) {
     const names = [main, longBook, ...Array.from({ length: 12 }, (_, i) => `Mobile QA — Book ${String(i + 1).padStart(2, '0')}`)];
     for (let i = 0; i < names.length; i++) {
       const entries = Object.fromEntries(Array.from({ length: i === 0 ? 32 : 2 }, (_, uid) => [uid, {
-        ...structuredClone(wi.newWorldInfoEntryTemplate), uid,
+        ...structuredClone(wi.newWorldInfoEntryTemplate), uid, characterFilter: [],
         comment: `Entry ${String(uid).padStart(2, '0')} — ${i === 0 ? 'Main' : 'Fixture'}`,
         key: [`keyword${uid}`], content: `Synthetic mobile test content ${uid}.\n` + 'A long editable line for mobile scrolling. '.repeat(8),
         order: 100 + uid,
@@ -59,8 +78,7 @@ export async function seedFixtures(page) {
     }
     localStorage.setItem('stwid--folder-registry', JSON.stringify([folder, 'Mobile empty folder']));
   }, { main: MAIN_BOOK, longBook: LONG_BOOK, folder: LONG_FOLDER });
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.locator('.stwid--body[data-extension-src]').waitFor({ state: 'attached' });
+  await reloadHost(page);
   page.mobileQaDocumentWidth = await page.evaluate(() => document.documentElement.scrollWidth);
 }
 

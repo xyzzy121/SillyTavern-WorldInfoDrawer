@@ -14,18 +14,28 @@ This is a forked version of LenAnderson's WorldInfoDrawer extension for SillyTav
 1. Paste this link into SillyTavern extensions panel:
 
    ```text
-   https://github.com/lazuli-s/SillyTavern-WorldInfoDrawer
+   https://github.com/xyzzy121/SillyTavern-WorldInfoDrawer
    ```
 
 2. Restart SillyTavern.
 
 ### Install this local checkout
 
-The changes in this local 2.3.5 checkout have not been published at the upstream URL above. To install them, stop SillyTavern and copy the contents of this checkout into your active profile's `data/<profile>/extensions/SillyTavern-WorldInfoDrawer` directory (`default-user` for the default profile). Keep `manifest.json`, `index.js`, `settings.html`, `style.css`, and the full `src` directory together.
+To install a local checkout, stop SillyTavern and copy its contents into your active profile's `data/<profile>/extensions/SillyTavern-WorldInfoDrawer` directory (`default-user` for the default profile). Keep `manifest.json`, `index.js`, `settings.html`, `style.css`, and the full `src` directory together.
 
 If WorldInfoDrawer is already installed, replace its existing extension folder instead of adding a second copy. Shared installations may instead be under `public/scripts/extensions/third-party`; update that existing copy and keep only one WorldInfoDrawer installation active. Restart SillyTavern and reload the page after copying. See [VALIDATION.md](VALIDATION.md) for the checks performed on this update.
 
 ## Main features
+
+### Primary character lorebooks
+
+World Info Drawer 2.4.0 and [Hide Primary Lorebooks 1.1.0](https://github.com/xyzzy121/SillyTavern-HidePrimaryLorebooks) share one **Show primary character lorebooks** checkbox. Find it under **Visibility** or, if that tab is hidden in settings, above the book list. It starts unchecked on each page load. Both extensions work independently. With an older or disabled companion the Drawer keeps its usual filters.
+
+While unchecked, the Drawer hides books used as primary lore by any character, including shared and active books. This applies to All Books, All Active, search, Add Lorebooks and Entry Manager. Checking the box makes primary books available under the other filters. A book linked only as additional lore stays eligible.
+
+Visibility changes leave your active books, chat, character and persona assignments intact. All books remain available in SillyTavern's assignment menus. A direct link can still open a hidden entry. The Drawer continues to load the full library.
+
+**Whole-folder commands include hidden books.** Rename, export, move out and delete use the complete membership. Delete Folder shows the total and hidden primary counts and defaults to moving books out. The folder activation toggle and Entry Manager use visible books. Changing visibility during a bulk edit can stop remaining saves. It cannot cancel a save already sent to SillyTavern.
 
 ### 🖥️ Better editing flow
 

@@ -7,6 +7,7 @@ import {
   buildPersistedNumberInput,
   getSafeTbodyRows,
   getBulkTargets,
+  isBulkTargetCurrent,
   saveUpdatedBooks,
   withApplyButtonLock,
 } from './bulk-edit-row.helpers.js';
@@ -52,8 +53,9 @@ export function findUidCollisions(byBook, cache, startValue) {
 // Exported for tests only — the UID write path is the one place where a wrong
 // key silently destroys an entry, so it is covered directly. Callers inside the
 // extension still go through createRunApplyUid(), which refuses on collisions.
-export async function rebuildBookUids(byBook, cache, startValue, dom) {
+export async function rebuildBookUids(byBook, cache, startValue, dom, saveBook) {
   for (const [bookName, bookTargets] of byBook) {
+    if (!cache[bookName] || dom?.order?.canSaveBook?.(bookName) === false) return false;
     const selectedOldUids = new Set(bookTargets.map((target) => target.uid));
     const existingEntries = cache[bookName].entries;
     const freshEntries = {};
@@ -76,6 +78,8 @@ export async function rebuildBookUids(byBook, cache, startValue, dom) {
     }
     // Stage with yields, then publish identities atomically. A concurrent lazy
     // browser render must never see old cache keys containing already-new UIDs.
+    if (dom?.order?.canSaveBook?.(bookName) === false || cache[bookName].entries !== existingEntries ||
+        bookTargets.some(target => !isBulkTargetCurrent(target, cache))) return false;
     for (const [newUid, entryData] of stagedEntries) {
       entryData.uid = newUid;
       freshEntries[String(newUid)] = entryData;
@@ -98,7 +102,8 @@ export async function rebuildBookUids(byBook, cache, startValue, dom) {
     remapRows(dom?.order?.entries?.[bookName]);
     remapRows(cache[bookName].dom?.entry);
     remapCharacterFilterCells(bookName, uidMap);
-    await notifyEntryUidsRemapped(bookName, uidMap);
+    // Start saving this book before a notification or the next book can yield.
+    await Promise.all([saveBook?.(bookName), notifyEntryUidsRemapped(bookName, uidMap)]);
   }
 }
 
@@ -139,14 +144,12 @@ function createRunApplyUid({
         return;
       }
 
-      await rebuildBookUids(byBook, cache, startValue, dom);
-      const { failedBooks } = await saveUpdatedBooks(
-        new Set(byBook.keys()),
-        saveWorldInfo,
-        buildSavePayload,
-      );
-      // Leave the row marked dirty when a book did not save, so the user can retry.
-      if (failedBooks.length === 0) applyButton.classList.remove(APPLY_DIRTY_CLASS);
+      let allSaved = true;
+      const completed = await rebuildBookUids(byBook, cache, startValue, dom, async (bookName) => {
+        const { failedBooks } = await saveUpdatedBooks([bookName], saveWorldInfo, buildSavePayload);
+        if (failedBooks.length) allSaved = false;
+      });
+      if (completed !== false && allSaved) applyButton.classList.remove(APPLY_DIRTY_CLASS);
     });
   };
 }

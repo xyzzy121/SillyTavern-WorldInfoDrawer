@@ -112,6 +112,23 @@ test('books moved or removed since selection are skipped without writes', async 
   assert.equal(h.refreshes, 1);
 });
 
+test('batch checks for hidden primary books before each move, including after earlier writes', async () => {
+  const h = harness(['Alpha', 'Beta', 'Gamma']);
+  h.selection.selectVisible('');
+  const hidden = new Set(['Alpha']);
+  const result = await h.batch({
+    isPrimaryBookHidden: (name) => hidden.has(name),
+    setBookFolder: async (name, folder) => {
+      hidden.add('Gamma');
+      return h.options.setBookFolder(name, folder);
+    },
+  }).submit();
+  assert.deepEqual(result.skipped, ['Alpha', 'Gamma']);
+  assert.deepEqual(h.writes, [['Beta', 'Target']]);
+  assert.equal(h.selection.selected.size, 0);
+  assert.equal(h.refreshes, 1);
+});
+
 test('dirty editor blocks writes and refresh without losing selections', async () => {
   const h = harness();
   h.selection.selectVisible('');
@@ -293,6 +310,43 @@ test('dialog blocks dirty open/save and cleans up without duplicate instances', 
   ui.open();
   assert.equal(ui.body.children.length, 1);
   closeAddLorebooksDialog(ui.options);
+});
+
+test('dialog drops newly hidden primary books, keeps search selections and detaches its listener', async () => {
+  const ui = uiHarness();
+  const hidden = new Set(['Beta']);
+  const names = () => ui.body.querySelectorAll('.stwid--add-lorebooks-name').map((el) => el.textContent);
+  const selected = () => ui.body.querySelector('.stwid--add-lorebooks-toolbar').children[0].textContent;
+  let update;
+  ui.options.isPrimaryBookHidden = (name) => hidden.has(name);
+  ui.options.onPrimaryVisibilityChange = (handler) => {
+    update = handler;
+    return () => { update = undefined; };
+  };
+  ui.open();
+  assert.deepEqual(names(), ['Already', 'Alpha'].sort((a, b) => a.localeCompare(b)));
+  await ui.button('Select visible').emit('click');
+  assert.equal(selected(), '1 selected');
+  ui.search().value = 'beta';
+  await ui.search().emit('input');
+  assert.deepEqual(names(), []);
+  assert.equal(ui.button('Select visible').disabled, true);
+  hidden.clear();
+  update();
+  assert.deepEqual(names(), ['Beta']);
+  assert.equal(ui.checkboxes()[0].checked, false);
+  await ui.button('Select visible').emit('click');
+  assert.equal(selected(), '2 selected');
+  hidden.add('Beta');
+  update();
+  assert.deepEqual(names(), []);
+  assert.equal(selected(), '1 selected');
+  hidden.clear();
+  update();
+  assert.equal(ui.checkboxes()[0].checked, false);
+  await ui.button('Add selected').emit('click');
+  assert.deepEqual(ui.writes, [['Alpha', 'Target']]);
+  assert.equal(update, undefined);
 });
 
 test('dialog disables controls during submission and keeps failures selected for retry', async () => {

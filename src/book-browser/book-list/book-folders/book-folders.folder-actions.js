@@ -257,9 +257,9 @@ const entryManagerFolderAction = ({ folderName, menuActions }) => {
     menuActions.getBookVisibilityScope?.() ?? menuActions.getSelectedWorldInfo?.() ?? [];
   const visibleLookup = new Set(visibleScope);
   const bookNames = getFolderBookNames(menuActions.cache, folderName).filter((name) =>
-    visibleLookup.has(name),
+    visibleLookup.has(name) && !menuActions.isPrimaryBookHidden?.(name),
   );
-  menuActions.openEntryManager?.(null, bookNames);
+  menuActions.openEntryManager?.(null, bookNames, { folderName });
 };
 
 const deleteFolderAction = async ({ folderName, menuActions }) => {
@@ -273,9 +273,14 @@ const deleteFolderAction = async ({ folderName, menuActions }) => {
     console.warn('[STWID] POPUP_RESULT is unavailable; aborting folder delete.');
     return;
   }
+  const bookNames = getFolderBookNames(menuActions.cache, folderName);
+  const isHidden = (name) => Boolean(menuActions.isPrimaryBookHidden?.(name));
+  const hiddenNames = new Set(bookNames.filter(isHidden));
   const confirmResult = await Popup.show.confirm(
     `Delete folder: ${folderName}?`,
-    'Choose what to do with the books in this folder.',
+    `This folder contains ${bookNames.length} ${bookNames.length === 1 ? 'book' : 'books'}, ` +
+      `including ${hiddenNames.size} hidden primary ${hiddenNames.size === 1 ? 'lorebook' : 'lorebooks'}. ` +
+      'Choose what to do with all of them.',
     {
       okButton: 'Move books out',
       cancelButton: 'Cancel',
@@ -287,7 +292,14 @@ const deleteFolderAction = async ({ folderName, menuActions }) => {
   const shouldMoveBooksOut = confirmResult === POPUP_RESULT.AFFIRMATIVE;
   // Cancel and dismiss both land here: no folder removed, no book written.
   if (!shouldDeleteBooks && !shouldMoveBooksOut) return;
-  const bookNames = getFolderBookNames(menuActions.cache, folderName);
+  // A same-count substitution is still a different set of books than the
+  // user confirmed. A cache refresh can also change their insertion order.
+  const currentNames = new Set(getFolderBookNames(menuActions.cache, folderName));
+  if (bookNames.length !== currentNames.size ||
+      bookNames.some((name) => !currentNames.has(name) || isHidden(name) !== hiddenNames.has(name))) {
+    toastr.warning('Folder membership or primary lorebook visibility changed. Review the folder and try again.');
+    return;
+  }
   let failedBookNames = [];
   if (shouldDeleteBooks) {
     failedBookNames = await collectFailedBookOperations(

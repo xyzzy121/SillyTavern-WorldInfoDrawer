@@ -125,12 +125,6 @@ function syncActiveStateToggles({ tr, cache, bookName, uid, willDisable }) {
   }
 }
 
-function applyBulkActiveStateToSingleTarget({ tr, bookName, uid, entryData, cache, willDisable }) {
-  entryData.disable = willDisable;
-  mirrorEntryFieldsToOriginalData(cache?.[bookName], entryData, ['disable']);
-  syncActiveStateToggles({ tr, cache, bookName, uid, willDisable });
-}
-
 function buildBulkStrategySelect(getStrategyOptions) {
   const strategySelect = document.createElement('select');
   strategySelect.classList.add('stwid--input', 'text_pole', 'stwid--sort-select');
@@ -156,19 +150,19 @@ function buildBulkStrategySelect(getStrategyOptions) {
   return strategySelect;
 }
 
-function applyStrategyToSingleTarget({ tr, cache, bookName, uid, entryData, value }) {
-  entryData.constant = value === 'constant';
-  entryData.vectorized = value === 'vectorized';
-  mirrorEntryFieldsToOriginalData(cache?.[bookName], entryData, ['constant', 'vectorized']);
+function syncStrategyControls({ tr, cache, bookName, uid, value }) {
   const rowStrategyInput = tr.querySelector('[name="entryStateSelector"]');
   if (rowStrategyInput) rowStrategyInput.value = value;
   const listStrategyInput = cache?.[bookName]?.dom?.entry?.[uid]?.strategy;
   if (listStrategyInput) listStrategyInput.value = value;
 }
 
-function applyBulkProbabilityToSingleTarget({ tr, bookName, entryData, cache, parsed }) {
+function commitProbability({ bookName, entryData, cache, parsed }) {
   entryData.probability = parsed;
   mirrorEntryFieldsToOriginalData(cache?.[bookName], entryData, ['probability']);
+}
+
+function syncProbabilityControl(tr, parsed) {
   const rowProbabilityInput = tr.querySelector('[name="selective_probability"]');
   if (rowProbabilityInput) rowProbabilityInput.value = String(parsed);
 }
@@ -178,7 +172,8 @@ export async function applyBulkProbabilityToTargets({ targets, cache, parsed }) 
   for (let i = 0; i < targets.length; i++) {
     const target = targets[i];
     books.add(target.bookName);
-    applyBulkProbabilityToSingleTarget({ ...target, cache, parsed });
+    commitProbability({ ...target, cache, parsed });
+    syncProbabilityControl(target.tr, parsed);
     target.tr.stwidRefreshPending?.();
     if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
   }
@@ -251,6 +246,7 @@ export function buildApplyAllSection(applyRegistry) {
   setTooltip(applyAll, 'Apply all containers with unsaved changes');
   applyAll.addEventListener('click', async () => {
     await withApplyButtonLock(applyAll, async () => {
+      const tbody = applyAll.closest('.stwid--entry-manager')?.querySelector('.stwid--order-table > tbody');
       const dirty = applyRegistry.filter(({ isDirty }) => isDirty());
       if (!dirty.length) {
         toastr.info('No changes to apply.');
@@ -260,6 +256,7 @@ export function buildApplyAllSection(applyRegistry) {
       // container, report every failure. A failed container keeps its
       // APPLY_DIRTY_CLASS, so Apply All can simply be clicked again.
       for (const { runApply } of dirty) {
+        if (!tbody?.isConnected) return;
         try {
           await runApply();
         } catch (error) {
@@ -321,7 +318,8 @@ export function buildBulkProbabilitySection({
         }
         return true;
       },
-      applyToTarget: (target) => applyBulkProbabilityToSingleTarget({ ...target, cache, parsed }),
+      commit: (target) => commitProbability({ ...target, cache, parsed }),
+      applyToTarget: ({ tr, entryData }) => syncProbabilityControl(tr, entryData.probability),
     });
   };
 
@@ -448,8 +446,11 @@ export function buildBulkStateSection({
       prepare: () => {
         willDisable = activeToggle.classList.contains(TOGGLE_OFF_CLASS);
       },
-      applyToTarget: (target) =>
-        applyBulkActiveStateToSingleTarget({ ...target, cache, willDisable }),
+      commit: ({ bookName, entryData }) => {
+        entryData.disable = willDisable;
+        mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['disable']);
+      },
+      applyToTarget: (target) => syncActiveStateToggles({ ...target, cache, willDisable: target.entryData.disable }),
     });
   };
 
@@ -499,8 +500,14 @@ export function buildBulkStrategySection({
         }
         return true;
       },
+      commit: ({ bookName, entryData }) => {
+        entryData.constant = value === 'constant';
+        entryData.vectorized = value === 'vectorized';
+        mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['constant', 'vectorized']);
+      },
       applyToTarget: ({ tr, bookName, uid, entryData }) => {
-        applyStrategyToSingleTarget({ tr, cache, bookName, uid, entryData, value });
+        const strategy = entryData.constant === true ? 'constant' : entryData.vectorized === true ? 'vectorized' : 'normal';
+        syncStrategyControls({ tr, cache, bookName, uid, value: strategy });
         applyEntryManagerStrategyFilterToRow(tr, entryData);
       },
     });
@@ -540,6 +547,7 @@ export function buildBulkRecursionSection({
   recursionContainer.append(recursionOptions);
 
   const runApplyRecursion = async () => {
+    const flags = Object.fromEntries(RECURSION_ENTRY_FIELDS.map(key => [key, recursionCheckboxes.get(key).checked]));
     await runBulkTargetsApply({
       applyButton: applyRecursion,
       dom,
@@ -547,12 +555,15 @@ export function buildBulkRecursionSection({
       isEntryManagerRowSelected,
       saveWorldInfo,
       buildSavePayload,
-      applyToTarget: ({ tr, bookName, entryData }) => {
+      commit: ({ bookName, entryData }) => {
+        Object.assign(entryData, flags);
+        mirrorEntryFieldsToOriginalData(cache[bookName], entryData, RECURSION_ENTRY_FIELDS);
+      },
+      applyToTarget: ({ tr, entryData }) => {
         const domInputs = tr.querySelectorAll(
           `[data-col="recursion"] .${RECURSION_OPTIONS_CLASS} input[type="checkbox"]`,
         );
-        applyRecursionFlagsToRowInputs(domInputs, entryData, recursionCheckboxes);
-        mirrorEntryFieldsToOriginalData(cache?.[bookName], entryData, RECURSION_ENTRY_FIELDS);
+        applyRecursionFlagsToRowInputs(domInputs, entryData);
         applyEntryManagerRecursionFilterToRow(tr, entryData);
       },
     });
@@ -611,13 +622,15 @@ export function buildBulkBudgetSection({
       prepare: () => {
         checked = budgetIgnoreCheckbox.checked;
       },
-      applyToTarget: ({ tr, bookName, entryData }) => {
+      commit: ({ bookName, entryData }) => {
         entryData.ignoreBudget = checked;
         mirrorEntryFieldsToOriginalData(cache?.[bookName], entryData, ['ignoreBudget']);
+      },
+      applyToTarget: ({ tr, entryData }) => {
         const domInput = tr.querySelector(
           `[data-col="budget"] .${RECURSION_OPTIONS_CLASS} input[type="checkbox"]`,
         );
-        if (domInput) domInput.checked = checked;
+        if (domInput) domInput.checked = entryData.ignoreBudget;
       },
     });
   };

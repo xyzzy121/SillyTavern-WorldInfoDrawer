@@ -204,11 +204,16 @@ const createVisibilityScopeHelpers = ({
   const getBookVisibilityScope = (selectedNames = null) => {
     const cacheEntries = runtime.cache ? Object.keys(runtime.cache) : [];
     if (!cacheEntries.length) return [];
-    if (isAllBooksVisibility()) return cacheEntries;
+    if (isAllBooksVisibility()) {
+      return runtime.primaryLorebooks?.connected
+        ? cacheEntries.filter((name) => !runtime.isPrimaryBookHidden(name))
+        : cacheEntries;
+    }
     const selected = Array.isArray(selectedNames) ? selectedNames : getSelectedWorldInfo();
     const selectedLookup = new Set(selected ?? []);
     const isAllActive = isAllActiveVisibility();
     return cacheEntries.filter((name) => {
+      if (runtime.isPrimaryBookHidden?.(name)) return false;
       const flags = getBookVisibilityFlags(name, selectedLookup);
       if (isAllActive) return flags.allActive;
       return BOOK_VISIBILITY_MULTISELECT_MODES.some(
@@ -293,7 +298,7 @@ const createApplyActiveFilter =
     updateFolderActiveToggles,
     setMultiselectDropdownOptionCheckboxState,
   }) =>
-  () => {
+  ({ updateFolders = true } = {}) => {
     const visibleBookNames = getBookVisibilityScope(getSelectedWorldInfo());
     const visibleBookLookup = new Set(visibleBookNames);
     const isAllBooks = isAllBooksVisibility();
@@ -322,7 +327,7 @@ const createApplyActiveFilter =
     }
     renderVisibilityChips();
     onBookVisibilityScopeChange?.(visibleBookNames);
-    updateFolderActiveToggles();
+    if (updateFolders) updateFolderActiveToggles();
   };
 
 const buildVisibilityFieldGroupLabel = () => {
@@ -567,6 +572,37 @@ const createVisibilitySlice = ({
     getBookVisibilityScope,
     setupVisibilitySection,
   };
+};
+
+export const setupPrimaryVisibility = ({ primary, visibilityRow, iconTab, onChange }) => {
+  const label = document.createElement('label');
+  label.className = 'checkbox_label stwid--show-primary';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.id = 'stwid-show-primary-lorebooks';
+  input.autocomplete = 'off';
+  label.append(input, 'Show primary character lorebooks');
+  label.addEventListener('mousedown', (event) => {
+    // Moving focus out of an inline edit can commit it before the filter runs.
+    if (document.activeElement?.closest('.stwid--entry-manager')) event.preventDefault();
+  });
+  input.addEventListener('change', () => primary.setShowPrimary(input.checked));
+  const update = () => {
+    if (!primary.connected) {
+      label.remove();
+      return;
+    }
+    input.checked = primary.showPrimary;
+    const tab = visibilityRow.parentElement;
+    const target = tab.hidden ? iconTab : tab;
+    if (label.parentElement !== target) target.append(label);
+  };
+  update();
+  const unsubscribe = primary.subscribe(({ visibilityChanged, revealed }) => {
+    update();
+    if (visibilityChanged) onChange(revealed);
+  });
+  return { update, cleanup: () => { unsubscribe(); label.remove(); } };
 };
 
 export const mountVisibilityTabContent = ({ tabContentsById, visibilityRow }) => {

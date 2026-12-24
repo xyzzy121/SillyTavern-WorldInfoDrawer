@@ -220,15 +220,19 @@ function buildSortSelector({
   dom.order.sortSelect = sortSel;
   appendSortOptions(sortSel, entryManagerState.sort, entryManagerState.direction);
   sortSel.addEventListener('change', async () => {
+    const tbody = dom.order.tbody;
+    if (!tbody?.isConnected || dom.order.sortSelect !== sortSel) return;
     const value = JSON.parse(sortSel.value);
     setEntryManagerSort(value.sort, value.direction);
+    const isCurrent = () => tbody.isConnected && dom.order.tbody === tbody &&
+      entryManagerState.sort === value.sort && entryManagerState.direction === value.direction;
     if (value.sort === SORT.CUSTOM) {
-      const updatedBooks = ensureCustomDisplayIndex(entryManagerState.book);
+      const updatedBooks = ensureCustomDisplayIndex(entryManagerState.book, isCurrent);
       for (const bookName of updatedBooks) {
         await saveWorldInfo(bookName, buildSavePayload(bookName), true);
       }
     }
-    applyEntryManagerSortToDom();
+    if (isCurrent()) applyEntryManagerSortToDom();
   });
   sortWrap.append(sortSel);
   tableSortContainer.append(sortWrap);

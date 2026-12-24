@@ -67,3 +67,26 @@ synthesis error separately from extension errors. Browser emulation checks
 layout, touch input where supported, and keyboard behavior; it does not replace
 testing on physical mobile devices. Run performance measurements separately
 from other browser workloads.
+
+## Optional Hide Primary Lorebooks integration
+
+Install both extensions in the disposable profile. Use World Info Drawer 2.4.0
+and Hide Primary Lorebooks 1.1.0 or later. Run these commands from `tests/mobile`
+after the setup above. The first command covers Chromium and WebKit with both
+mobile and desktop controls. A missing companion skips these integration tests.
+
+```powershell
+npm test -- primary-lorebooks.spec.mjs --project=chromium-390x844 --project=webkit-390x844
+node ./verify-primary-assignments.mjs
+```
+
+The browser cases exercise the shared checkbox, its fallback location, primary
+book changes, native assignment menus, direct entry navigation, folder counts
+and the books actually saved by a folder bulk edit. They also disable and
+reactivate the companion within a page and verify the default after reload.
+
+The separate persistence check requires the Mobile QA fixtures. It creates
+two lorebooks, three characters and chat data, changes the synthetic persona's
+lorebook, checks server data and reopens all four assignment menus after a
+reload. It restores the persona setting and leaves the created test data in
+the disposable profile. Run it separately from all other tests on that profile.

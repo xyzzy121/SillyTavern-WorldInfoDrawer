@@ -127,7 +127,7 @@ export function buildRecursionCheckboxRow(value, label, recursionCheckboxes) {
  */
 export function getSafeTbodyRows(entryManagerDom, { warn = true } = {}) {
   const tbody = entryManagerDom.order?.tbody;
-  if (!(tbody instanceof HTMLElement)) {
+  if (!(tbody instanceof HTMLElement) || tbody.isConnected === false) {
     if (warn) toastr.warning('Entry Manager table is not ready yet.');
     return null;
   }
@@ -139,6 +139,7 @@ export function getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse
   const targets = [];
   let skippedInvalidRow = false;
   for (const rowEl of orderedRows) {
+    if (rowEl.isConnected === false) continue;
     if (rowEl.classList.contains('stwid--state-filtered')) continue;
     if (!isEntryManagerRowSelected(rowEl)) continue;
     const bookName = rowEl.getAttribute('data-book');
@@ -158,6 +159,25 @@ export function getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse
     console.warn('STWID: skipped one or more bulk-edit rows due to missing book/entry data.');
   }
   return targets;
+}
+
+// Confirmation dialogs and long batches can outlive the rows they targeted.
+// A replacement table must never inherit an earlier Apply action.
+export function isBulkTargetCurrent({ tr, bookName, uid, entryData }, cache) {
+  return tr.isConnected !== false && cache[bookName]?.entries?.[uid] === entryData;
+}
+
+// Once a save is submitted, WORLDINFO_UPDATED can replace the entire entry map
+// between UI batches, even when every value is identical. Keep the strict
+// identity check for writes, but refresh surviving rows from their live values.
+function refreshTargetData(target, cache) {
+  const { tr, bookName, uid } = target;
+  if (tr.isConnected === false || tr.getAttribute('data-book') !== bookName ||
+      tr.getAttribute('data-uid') !== uid) return false;
+  const entry = cache[bookName]?.entries?.[uid];
+  if (!entry) return false;
+  target.entryData = entry;
+  return true;
 }
 
 /**
@@ -181,7 +201,9 @@ export function getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse
  * @param {Iterable<string>} books - Book names to save.
  * @param {Function} saveWorldInfo - The host's `saveWorldInfo`.
  * @param {Function} buildSavePayload - Builds one book's save payload from the cache.
- * @param {object} [deps] - Test seam; production callers pass nothing.
+ * @param {object} [deps]
+ * @param {Function} [deps.publishBook] - Synchronously validate and commit one book before sending.
+ * @param {Function} [deps.refreshBook] - Refresh controls while the request is in flight.
  * @param {Function} [deps.reloadBooks] - Defaults to `reloadBooksFromDisk`.
  * @returns {Promise<{failedBooks: string[]}>}
  */
@@ -189,12 +211,25 @@ export async function saveUpdatedBooks(
   books,
   saveWorldInfo,
   buildSavePayload,
-  { reloadBooks = reloadBooksFromDisk } = {},
+  { reloadBooks = reloadBooksFromDisk, publishBook, refreshBook } = {},
 ) {
   const failedBooks = [];
+  const skippedBooks = [];
   for (const bookName of books) {
+    if (publishBook && !publishBook(bookName)) {
+      skippedBooks.push(bookName);
+      continue;
+    }
     try {
-      await saveWorldInfo(bookName, buildSavePayload(bookName), true);
+      // A scope change can revoke a target between sequential saves. Leave
+      // the section dirty without treating a skipped book as a disk failure.
+      const save = saveWorldInfo(bookName, buildSavePayload(bookName), true);
+      const [result, refresh] = await Promise.allSettled([save, refreshBook?.(bookName)]);
+      // A detached control failing to refresh must not trigger disk recovery
+      // for a book the host successfully saved.
+      if (refresh.status === 'rejected') console.error('STWID: bulk control refresh failed.', refresh.reason);
+      if (result.status === 'rejected') throw result.reason;
+      if (result.value === false) skippedBooks.push(bookName);
     } catch (error) {
       console.error(`STWID: failed to save book "${bookName}".`, error);
       failedBooks.push(bookName);
@@ -225,7 +260,7 @@ export async function saveUpdatedBooks(
     );
   }
 
-  return { failedBooks };
+  return { failedBooks: failedBooks.concat(skippedBooks) };
 }
 
 function setApplyButtonBusy(button, isBusy) {
@@ -236,7 +271,7 @@ function setApplyButtonBusy(button, isBusy) {
 }
 
 export async function withApplyButtonLock(button, callback) {
-  if (button.dataset.stwidBusy === '1') return;
+  if (button.isConnected === false || button.dataset.stwidBusy === '1') return;
   setApplyButtonBusy(button, true);
   try {
     await callback();
@@ -271,6 +306,47 @@ export function createPersistedBulkNumberInput({
   return input;
 }
 
+// Only publish changes to one eligible book at a time. No await is allowed
+// between changing the cache (including originalData) and submitting its save.
+// Control updates can be expensive, so they still yield every 200 rows.
+export async function applyBulkChanges({
+  targets, dom, cache, saveWorldInfo, buildSavePayload, applyButton, commit, applyToTarget, afterTargetsUpdate,
+}) {
+  const tbody = dom.order.tbody;
+  const byBook = new Map();
+  for (const [index, target] of targets.entries()) {
+    target.index = index; // Order numbering follows the whole table, including interleaved books.
+    if (!byBook.has(target.bookName)) byBook.set(target.bookName, []);
+    byBook.get(target.bookName).push(target);
+  }
+  const { failedBooks } = await saveUpdatedBooks(byBook.keys(), saveWorldInfo, buildSavePayload, {
+    publishBook(bookName) {
+      const group = byBook.get(bookName);
+      if (dom.order.tbody !== tbody || dom.order.canSaveBook?.(bookName) === false ||
+          group.some(target => !isBulkTargetCurrent(target, cache))) return false;
+      for (const target of group) commit?.(target, target.index);
+      return true;
+    },
+    async refreshBook(bookName) {
+      const group = byBook.get(bookName);
+      for (let i = 0; i < group.length; i++) {
+        const target = group[i];
+        if (dom.order.tbody !== tbody) return;
+        if (refreshTargetData(target, cache)) {
+          const result = applyToTarget(target, target.index);
+          if (result && typeof result.then === 'function') await result;
+          target.tr.stwidRefreshPending?.();
+        }
+        if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
+      }
+    },
+  });
+  if (dom.order.tbody !== tbody) return;
+  afterTargetsUpdate?.(targets.filter(target => refreshTargetData(target, cache)));
+  dom.order.refreshSelectionCount?.();
+  if (failedBooks.length === 0) applyButton.classList.remove(APPLY_DIRTY_CLASS);
+}
+
 /**
  * Shared apply skeleton for the bulk-edit sections whose per-entry work goes
  * beyond writing one numeric field: locks the apply button, runs the caller's
@@ -291,7 +367,8 @@ export function createPersistedBulkNumberInput({
  * @param {Function} params.buildSavePayload - Builds one book's save payload.
  * @param {Function} [params.prepare] - Once-per-apply gate run inside the lock
  *   before the table is read; return `false` to abort.
- * @param {Function} params.applyToTarget - `(target, index)` => per-entry work.
+ * @param {Function} params.commit - Synchronous per-entry cache and shadow writes.
+ * @param {Function} params.applyToTarget - `(target, index)` => update mounted controls.
  */
 export async function runBulkTargetsApply({
   applyButton,
@@ -301,40 +378,31 @@ export async function runBulkTargetsApply({
   saveWorldInfo,
   buildSavePayload,
   prepare,
+  commit,
   applyToTarget,
+  reverse = false,
+  noTargetsWarning = 'No entries are selected. Select at least one entry first.',
 }) {
   await withApplyButtonLock(applyButton, async () => {
+    const tbody = entryManagerDom.order.tbody;
     if (typeof prepare === 'function') {
       const prepared = await prepare();
-      if (prepared === false) return;
+      if (prepared === false || tbody !== entryManagerDom.order.tbody) return;
     }
 
     const rows = getSafeTbodyRows(entryManagerDom);
     if (!rows) return;
 
-    const targets = getBulkTargets(rows, cache, isEntryManagerRowSelected);
+    const targets = getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse });
     // An apply that matched nothing must not clear the dirty marker: it would
     // tell "Apply All Changes" this section was handled when nothing was written.
     if (targets.length === 0) {
-      toastr.warning('No entries are selected. Select at least one entry first.');
+      toastr.warning(noTargetsWarning);
       return;
     }
-    const books = new Set();
-    for (let i = 0; i < targets.length; i++) {
-      const target = targets[i];
-      books.add(target.bookName);
-      const result = applyToTarget(target, i);
-      // Await real async work only. Awaiting a synchronous callback would
-      // flush the host's mutation observer after every individual row.
-      if (result && typeof result.then === 'function') await result;
-      target.tr.stwidRefreshPending?.();
-      if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
-    }
-    entryManagerDom.order.refreshSelectionCount?.();
-    // saveUpdatedBooks reports and reloads its own failures; it does not throw.
-    const { failedBooks } = await saveUpdatedBooks(books, saveWorldInfo, buildSavePayload);
-    // Leave the row marked dirty when a book did not save, so the user can retry.
-    if (failedBooks.length === 0) applyButton.classList.remove(APPLY_DIRTY_CLASS);
+    await applyBulkChanges({
+      targets, dom: entryManagerDom, cache, saveWorldInfo, buildSavePayload, applyButton, commit, applyToTarget,
+    });
   });
 }
 
@@ -377,47 +445,28 @@ export async function runBulkNumericFieldApply({
   buildSavePayload,
   applyButton,
 }) {
-  await withApplyButtonLock(applyButton, async () => {
-    const rows = getSafeTbodyRows(entryManagerDom);
-    if (!rows) return;
-
-    const targets = getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse });
-    // An apply that matched nothing must not clear the dirty marker: it would
-    // tell "Apply All Changes" this section was handled when nothing was written.
-    if (targets.length === 0) {
-      toastr.warning(noTargetsWarning);
-      return;
-    }
-    const books = new Set();
-    for (let i = 0; i < targets.length; i++) {
-      const target = targets[i];
-      const { tr, bookName, entryData } = target;
-      const value = resolveValue(target, i);
-      books.add(bookName);
-      entryData[entryField] = value;
+  await runBulkTargetsApply({
+    applyButton, dom: entryManagerDom, cache, isEntryManagerRowSelected, saveWorldInfo, buildSavePayload,
+    reverse, noTargetsWarning,
+    commit(target, index) {
+      const { bookName, entryData } = target;
+      entryData[entryField] = resolveValue(target, index);
       mirrorEntryFieldsToOriginalData(cache[bookName], entryData, [entryField]);
+    },
+    applyToTarget({ tr, entryData }) {
       const rowInput = tr.querySelector(`[name="${rowInputName}"]`);
-      if (rowInput) rowInput.value = String(value);
-      tr.stwidRefreshPending?.();
-      if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
-    }
-    entryManagerDom.order.refreshSelectionCount?.();
-    // saveUpdatedBooks reports and reloads its own failures; it does not throw.
-    const { failedBooks } = await saveUpdatedBooks(books, saveWorldInfo, buildSavePayload);
-    // Leave the row marked dirty when a book did not save, so the user can retry.
-    if (failedBooks.length === 0) applyButton.classList.remove(APPLY_DIRTY_CLASS);
+      if (rowInput) rowInput.value = String(entryData[entryField]);
+    },
   });
 }
 
-export function applyRecursionFlagsToRowInputs(domInputs, entryData, recursionCheckboxes) {
+export function applyRecursionFlagsToRowInputs(domInputs, entryData) {
   let recursionInputIndex = 0;
   for (const { value } of ENTRY_MANAGER_RECURSION_OPTIONS) {
-    const checked = recursionCheckboxes.get(value).checked;
-    entryData[value] = checked;
-    if (domInputs[recursionInputIndex]) domInputs[recursionInputIndex].checked = checked;
+    if (domInputs[recursionInputIndex]) domInputs[recursionInputIndex].checked = entryData[value];
     recursionInputIndex++;
   }
 }
 
-/** The camelCase entry fields `applyRecursionFlagsToRowInputs` writes. */
+/** The camelCase entry fields represented by the recursion checkboxes. */
 export const RECURSION_ENTRY_FIELDS = ENTRY_MANAGER_RECURSION_OPTIONS.map((o) => o.value);

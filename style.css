@@ -407,8 +407,10 @@ body.stwid-- #WorldInfo > .stwid--body.stwid--state-loading::after {
   align-items: stretch;
 }
 
-.stwid--icon-tab__content[data-tab-id='visibility'] .stwid--browser-row {
-  /* padding-top: 0.1em; */
+.stwid--list .stwid--show-primary {
+  gap: 0.5em;
+  margin-block: 0.35em;
+  font-size: 0.9em;
 }
 
 .stwid--icon-tab__content[data-tab-id='search'] .stwid--browser-row .stwid--search {

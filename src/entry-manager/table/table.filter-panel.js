@@ -1,5 +1,6 @@
 import { createWorkBudget } from '../../shared/utils.js';
 import { closeOpenCharacterFilterDropdown } from './table.body.character-filter.js';
+import { entryManagerRowKey } from '../logic/logic.scope.js';
 
 const ROW_FILTER_KEY_SCRIPT = 'stwidFilterScript';
 const FILTER_STORAGE_KEY = 'stwid--order-filter';
@@ -17,7 +18,8 @@ function buildFilterPanelHint({ entryManagerState }) {
     ? `<br>Book context: <code>${entryManagerState.book}</code> (entries are scoped to this book).`
     : '';
   hintEl.innerHTML = DOMPurify.sanitize(`
-        Script will be called for each entry in all active books.
+        The script runs on entries in the current view. After revealing more books,
+        edit the script to include new entries or close the filter to clear it.
         Every entry for which the script returns <code>true</code> will be kept.
         Other entries will be filtered out.
         <br>
@@ -106,7 +108,7 @@ function attachFilterScriptHandlers({
       for (const entryRef of entries) {
         if (!isCurrent()) return;
         const row = getEntryManagerRow(dom, entryRef);
-        if (row) setEntryManagerRowFilterState(row, ROW_FILTER_KEY_SCRIPT, false);
+        if (row) setEntryManagerRowFilterState(row, ROW_FILTER_KEY_SCRIPT, true);
         const pause = checkpoint();
         if (pause) await pause;
       }
@@ -122,7 +124,11 @@ function attachFilterScriptHandlers({
         // or a new table supersedes it. Never publish that obsolete result.
         if (!isCurrent()) return;
         const row = getEntryManagerRow(dom, entryRef);
-        if (row) setEntryManagerRowFilterState(row, ROW_FILTER_KEY_SCRIPT, !isTrueBoolean(result));
+        if (row) {
+          const matches = isTrueBoolean(result);
+          if (matches) filterRoot.stwidScriptMatches.add(entryManagerRowKey(row));
+          setEntryManagerRowFilterState(row, ROW_FILTER_KEY_SCRIPT, !matches);
+        }
         const pause = checkpoint();
         if (pause) await pause;
       }
@@ -140,6 +146,7 @@ function attachFilterScriptHandlers({
   filterScriptTextarea.addEventListener('input', () => {
     // Stop an old run immediately; the debounce delays only the replacement.
     cancel();
+    filterRoot.stwidScriptMatches = new Set();
     saveFilterDebounced();
     updateHighlightDebounced();
     updateScrollDebounced();

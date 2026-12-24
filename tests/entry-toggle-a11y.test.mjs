@@ -158,7 +158,9 @@ test('bulk enabled changes synchronize mounted Browser switches while leaving la
       BULK_APPLY_BATCH_SIZE: 100, APPLY_DIRTY_CLASS: 'dirty', NON_NEGATIVE_PLACEHOLDER: '', RECURSION_ENTRY_FIELDS: [],
       createLabeledBulkContainer: () => new Element(),
       createApplyButton: (_, apply) => { runApply = apply; return new Element(); },
-      runBulkTargetsApply: async ({ prepare, applyToTarget }) => { prepare(); targets.forEach(applyToTarget); },
+      runBulkTargetsApply: async ({ prepare, commit, applyToTarget }) => {
+        prepare(); targets.forEach(commit); targets.forEach(applyToTarget);
+      },
       withApplyButtonLock: unused, createPersistedBulkNumberInput: unused, runBulkNumericFieldApply: unused,
       buildRecursionCheckboxRow: unused, applyRecursionFlagsToRowInputs: unused,
     },

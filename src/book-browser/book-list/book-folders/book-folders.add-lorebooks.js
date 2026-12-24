@@ -115,9 +115,15 @@ export function addLorebooksToFolderAction({ folderName, menuActions }) {
     }
     updateControls();
   };
+  const unsubscribe = menuActions.onPrimaryVisibilityChange?.(() => {
+    if (disposed) return;
+    selection.removeHiddenSelections();
+    renderList();
+  });
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    unsubscribe?.();
     openDialogs.delete(menuActions);
     if (modal.open) modal.close();
     modal.remove();
@@ -151,14 +157,15 @@ export function addLorebooksToFolderAction({ folderName, menuActions }) {
     if (disposed || !result) return;
     const summary = `${result.moved.length} added, ${result.skipped.length} skipped, ${result.failed.length} failed.`;
     status.textContent = summary;
-    if (result.failed.length) status.textContent += ' Failed lorebooks remain selected. Select Retry selected to retry.';
+    const canRetry = result.failed.some((name) => selection.selected.has(name));
+    if (canRetry) status.textContent += ' Select Retry selected to retry failed lorebooks that remain selected.';
     if (result.blocked) status.textContent += ` ${UNSAVED_MESSAGE}`;
     if (result.refreshDeferred) status.textContent += ' Refresh the drawer after saving or discarding your edits.';
     if (result.refreshError) status.textContent += ' The list could not refresh. Refresh the drawer to see saved changes.';
     renderList();
-    add.textContent = result.failed.length ? 'Retry selected' : 'Add selected';
+    add.textContent = canRetry ? 'Retry selected' : 'Add selected';
     cancel.textContent = 'Close';
-    if (!selection.selected.size && !result.refreshError && !result.refreshDeferred) {
+    if (!selection.selected.size && !result.failed.length && !result.refreshError && !result.refreshDeferred) {
       toastr.success(summary);
       dispose();
     }

@@ -81,6 +81,41 @@ test('overlapping saves serialize per book, coalesce edits to the latest payload
   assert.deepEqual(toasts, []);
 });
 
+test('a queued visible edit finishes after hiding the book, without accepting subsequent hidden edits', async () => {
+  const { createBookSaveSerializer, errors, toasts } = await serializerHarness();
+  const gate = deferred();
+  const sent = [];
+  let eligible = true;
+  let revision = 1;
+  const enqueue = createBookSaveSerializer((name, payload) => {
+    sent.push([name, payload.revision]);
+    if (sent.length === 1) return gate.promise;
+  }, () => ({ revision }), () => eligible);
+  const first = enqueue('A');
+  revision = 2;
+  const queued = enqueue('A');
+  eligible = false;
+  revision = 3;
+  assert.equal(await enqueue('A'), false);
+  assert.deepEqual(sent, [['A', 1]]);
+  gate.resolve();
+  await Promise.all([first, queued]);
+  assert.deepEqual(sent, [['A', 1], ['A', 2]]);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(toasts, []);
+});
+
+test('a host refusing an accepted save is reported and does not block the next edit', async () => {
+  const { createBookSaveSerializer, errors, toasts } = await serializerHarness();
+  let count = 0;
+  const enqueue = createBookSaveSerializer(() => ++count > 1, () => ({}));
+  await enqueue('A');
+  await enqueue('A');
+  assert.equal(count, 2);
+  assert.equal(errors.length, 1);
+  assert.equal(toasts.length, 1);
+});
+
 test('an asynchronous save rejection is reported, does not discard a queued edit, and permits future saves', async () => {
   const { createBookSaveSerializer, errors, toasts } = await serializerHarness();
   const firstWrite = deferred();
@@ -109,6 +144,55 @@ test('an asynchronous save rejection is reported, does not discard a queued edit
   revision = 3;
   await enqueue('A');
   assert.deepEqual(payloads, [1, 2, 3]);
+});
+
+test('custom index initialization commits just the next eligible book and stops on a superseded render', async () => {
+  const mirrored = [];
+  let ensureIndices;
+  const api = await loadModule('../src/entry-manager/entry-manager.js', {
+    './logic/logic.state.js': {
+      ...await import('../src/entry-manager/logic/logic.state.js'), createEntryManagerState: () => ({}),
+    },
+    './logic/logic.scope.js': await import('../src/entry-manager/logic/logic.scope.js'),
+    './logic/logic.dynamic-options.js': await import('../src/entry-manager/logic/logic.dynamic-options.js'),
+    './logic/logic.filters.js': {
+      createEntryManagerFilters: () => ({ syncEntryManagerPositionFilters() {}, syncEntryManagerStrategyFilters() {} }),
+    },
+    './entry-manager.utils.js': await import('../src/entry-manager/entry-manager.utils.js'),
+    '../shared/original-data.js': { mirrorEntryFieldsToOriginalData: (book, entry) => mirrored.push([book.name, entry.uid]) },
+    './bulk-editor-tab/bulk-editor-tab.js': {
+      createEntryManagerRenderer: ({ ensureCustomDisplayIndex }) => {
+        ensureIndices = ensureCustomDisplayIndex;
+        return { renderEntryManager() {} };
+      },
+    },
+    './table/table.body.character-filter.js': { closeOpenCharacterFilterDropdown() {}, registerCharacterFilterRowFilterHook() {} },
+    '../shared/sort-helpers.js': { registerCharacterFilterSortResolver() {} },
+    './bulk-editor-tab/bulk-edit-row.helpers.js': { BULK_APPLY_BATCH_SIZE: 200 },
+    '../shared/utils.js': { maybeYieldToEventLoop() {} },
+    '../shared/wi-update-handler.js': { affectsEntrySort() {}, registerEntryChangeHook() {} },
+  });
+  const cache = {
+    A: { name: 'A', entries: { 0: { uid: 0 }, 1: { uid: 1, extensions: { display_index: 6 } } } },
+    B: { name: 'B', entries: { 0: { uid: 0 } } },
+    C: { name: 'C', entries: { 0: { uid: 0 } } },
+  };
+  const dom = { drawer: {}, order: { toggle: { classList: { add() {}, contains: () => true } } } };
+  const hidden = new Set();
+  const manager = api.initEntryManager({ dom, cache, getListPanelApi: () => ({ isPrimaryBookHidden: name => hidden.has(name) }) });
+  await manager.openEntryManager(null, ['A', 'B', 'C']);
+  let current = true;
+  const indices = ensureIndices(null, () => current);
+  assert.equal(indices.next().value, 'A');
+  assert.equal(cache.A.entries[0].extensions.display_index, 7);
+  assert.equal(cache.B.entries[0].extensions, undefined);
+  hidden.add('B');
+  assert.equal(indices.next().value, 'C');
+  assert.deepEqual(mirrored, [['A', 0], ['C', 0]]);
+  hidden.clear();
+  current = false;
+  assert.equal(ensureIndices('B', () => current).next().done, true);
+  assert.equal(cache.B.entries[0].extensions, undefined);
 });
 
 async function reloadHarness({ loadWorldInfo, worldInfoCache, world_names }) {

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seedFixtures, openDrawer, book, readBook, assertRuntimeErrors } from './helpers.mjs';
+import { seedFixtures, openDrawer, book, readBook, reloadHost, assertRuntimeErrors } from './helpers.mjs';
 
 // These fixtures belong to the isolated mobile profile. No live lorebooks or
 // model providers are used. Run this file separately from the small-screen matrix.
@@ -68,7 +68,7 @@ test.beforeEach(async ({ page }, info) => {
   await page.evaluate(async ({ name, count }) => {
     const wi = await import('/scripts/world-info.js');
     const entries = Object.fromEntries(Array.from({ length: count }, (_, uid) => [uid, {
-      ...structuredClone(wi.newWorldInfoEntryTemplate), uid,
+      ...structuredClone(wi.newWorldInfoEntryTemplate), uid, characterFilter: [],
       comment: `Deferred ${String(uid).padStart(4, '0')}`,
       key: [`deferred-key-${uid}`], content: `Synthetic entry ${uid}.`,
       order: uid, probability: 100,
@@ -78,8 +78,7 @@ test.beforeEach(async ({ page }, info) => {
       body: JSON.stringify({ name, data: { entries, metadata: { performanceQaMarker: 'preserve' } } }) });
     if (!response.ok) throw new Error(`Synthetic fixture save failed: ${response.status}`);
   }, { name: NAME, count: COUNT });
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.locator('.stwid--body[data-extension-src]').waitFor({ state: 'attached' });
+  await reloadHost(page);
   await openDrawer(page);
 });
 

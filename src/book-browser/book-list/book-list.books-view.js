@@ -473,6 +473,7 @@ const createBooksViewSlice = ({
     const book = document.createElement('div');
     world.dom.root = book;
     book.classList.add('stwid--book');
+    if (runtime.isPrimaryBookHidden?.(name)) book.classList.add('stwid--filter-visibility');
     book.addEventListener('dragover', (evt) =>
       selectionDnDSlice()?.onBookDropTargetDragOver(evt, book),
     );

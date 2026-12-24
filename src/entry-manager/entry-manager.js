@@ -10,6 +10,7 @@
   getStrategyValues,
 } from './logic/logic.state.js';
 import { createEntryManagerFilters } from './logic/logic.filters.js';
+import { resolveManagerBooks } from './logic/logic.scope.js';
 import { createDynamicOptionAccessors } from './logic/logic.dynamic-options.js';
 import { mirrorEntryFieldsToOriginalData } from '../shared/original-data.js';
 import { createEntryManagerRenderer } from './bulk-editor-tab/bulk-editor-tab.js';
@@ -33,17 +34,6 @@ const ICON_UNCHECKED_CLASS = 'fa-square';
 const ICON_CHECKED_CLASS = 'fa-square-check';
 const STATE_ACTIVE_CLASS = 'stwid--state-active';
 const MOBILE_PANEL_OPEN_CLASS = 'stwid--mobile-panel-open';
-
-const createScopeHelpers = () => {
-  const normalizeScope = (scope) => (Array.isArray(scope) ? [...scope].sort() : null);
-  const isSameScope = (a, b) => {
-    if (a === b) return true;
-    if (!Array.isArray(a) || !Array.isArray(b)) return false;
-    if (a.length !== b.length) return false;
-    return a.every((name, index) => name === b[index]);
-  };
-  return { normalizeScope, isSameScope };
-};
 
 const getMaxDisplayIndex = (entries, getEntryDisplayIndex) => {
   let maxIndex = -1;
@@ -72,6 +62,7 @@ const createEntryAccessors = ({
   sortEntries,
   entryManagerState,
   getScopedBookNames,
+  canSaveBook,
 }) => {
   const getEntryDisplayIndex = (entry) => {
     const displayIndex = Number(entry?.extensions?.display_index);
@@ -99,17 +90,13 @@ const createEntryAccessors = ({
       .flat();
   };
 
-  const ensureCustomDisplayIndex = (book = entryManagerState.book) => {
-    const source = getEntryManagerSourceEntries(book);
-    const entriesByBook = new Map();
-    for (const entry of source) {
-      if (!entriesByBook.has(entry.book)) {
-        entriesByBook.set(entry.book, []);
-      }
-      entriesByBook.get(entry.book).push(entry.data);
-    }
-    const updatedBooks = new Set();
-    for (const [bookName, entries] of entriesByBook.entries()) {
+  // The caller saves each yielded book before this generator touches the
+  // next one. A visibility change can invalidate the view during that save.
+  function* ensureCustomDisplayIndex(book = entryManagerState.book, isCurrent = () => true) {
+    for (const bookName of book ? [book] : Object.keys(cache)) {
+      if (!isCurrent()) return;
+      if (!canSaveBook(bookName) || !cache[bookName]) continue;
+      const entries = Object.values(cache[bookName].entries);
       const maxIndex = getMaxDisplayIndex(entries, getEntryDisplayIndex);
       let nextIndex = maxIndex + 1;
       const missing = entries
@@ -120,11 +107,10 @@ const createEntryAccessors = ({
         entry.extensions.display_index = nextIndex;
         mirrorEntryFieldsToOriginalData(cache[bookName], entry, ['displayIndex']);
         nextIndex += 1;
-        updatedBooks.add(bookName);
       }
+      if (missing.length) yield bookName;
     }
-    return [...updatedBooks];
-  };
+  }
 
   const getEntryManagerEntries = (
     book = entryManagerState.book,
@@ -306,18 +292,23 @@ const initEntryManagerRenderer = (args) => createEntryManagerRenderer(args);
 
 const createEntryManagerOpeners = ({
   dom,
-  entryManagerState,
+  cache,
+  getListPanelApi,
+  getSelectedWorldInfo,
   getCurrentEditor,
   getEditorPanelApi,
   renderEntryManager,
-  normalizeScope,
-  isSameScope,
   syncEntryManagerStrategyFilters,
   syncEntryManagerPositionFilters,
   getScopedBookNames,
   setScopedBookNames,
 }) => {
-  const openEntryManager = async (book = null, scope = null) => {
+  let origin = {};
+  const resolveScope = (scope) => {
+    const panel = getListPanelApi();
+    return resolveManagerBooks(origin, scope ?? panel?.getBookVisibilityScope?.() ?? getSelectedWorldInfo(), cache, panel);
+  };
+  const openEntryManager = async (book = null, scope = null, { folderName } = {}) => {
     if (!dom.order.toggle) return;
     const currentEditor = getCurrentEditor?.();
     const dirty = Boolean(
@@ -333,7 +324,8 @@ const createEntryManagerOpeners = ({
     syncEntryManagerStrategyFilters();
     syncEntryManagerPositionFilters();
 
-    setScopedBookNames(normalizeScope(scope));
+    origin = { book, folderName };
+    setScopedBookNames(resolveScope(scope));
     dom.order.toggle.classList.add(STATE_ACTIVE_CLASS);
     try {
       await renderEntryManager(book);
@@ -350,13 +342,18 @@ const createEntryManagerOpeners = ({
     }
   };
 
-  const refreshEntryManagerScope = (scope = null) => {
+  const refreshEntryManagerScope = async (scope = null) => {
     if (!dom.order.toggle?.classList.contains(STATE_ACTIVE_CLASS)) return;
-    if (entryManagerState.book) return;
-    const nextScope = normalizeScope(scope);
-    if (isSameScope(getScopedBookNames(), nextScope)) return;
+    const nextScope = resolveScope(scope);
+    const previous = getScopedBookNames();
+    if (previous?.length === nextScope.length && previous.every((name, i) => name === nextScope[i])) return;
     setScopedBookNames(nextScope);
-    renderEntryManager(null);
+    try {
+      await renderEntryManager(origin.book, { scopeOnly: true });
+    } catch (error) {
+      console.error('[STWID] Failed to refresh Entry Manager scope.', error);
+      toastr.error('Could not update Entry Manager. Reopen it to try again.');
+    }
   };
 
   return { openEntryManager, refreshEntryManagerScope };
@@ -393,11 +390,12 @@ export const initEntryManager = ({
 
   const entryManagerState = createEntryManagerState({ SORT, SORT_DIRECTION });
   let scopedBookNames = null;
-  const { normalizeScope, isSameScope } = createScopeHelpers();
   const getScopedBookNames = () => scopedBookNames;
   const setScopedBookNames = (scope) => {
     scopedBookNames = scope;
   };
+  dom.order.canSaveBook = (name) =>
+    scopedBookNames?.includes(name) && !getListPanelApi()?.isPrimaryBookHidden?.(name);
   const {
     ensureCustomDisplayIndex,
     getEntryManagerEntries: getBaseEntryManagerEntries,
@@ -408,6 +406,7 @@ export const initEntryManager = ({
     sortEntries,
     entryManagerState,
     getScopedBookNames,
+    canSaveBook: dom.order.canSaveBook,
   });
   const getEntryManagerEntries = (book = entryManagerState.book, includeDom = false) => {
     characterSortIndex = entryManagerState.sort === SORT.CHARACTER_FILTER
@@ -668,12 +667,12 @@ export const initEntryManager = ({
 
   const { openEntryManager, refreshEntryManagerScope } = createEntryManagerOpeners({
     dom,
-    entryManagerState,
+    cache,
+    getListPanelApi,
+    getSelectedWorldInfo,
     getCurrentEditor,
     getEditorPanelApi,
     renderEntryManager,
-    normalizeScope,
-    isSameScope,
     syncEntryManagerStrategyFilters,
     syncEntryManagerPositionFilters,
     getScopedBookNames,

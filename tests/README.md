@@ -16,6 +16,8 @@ suite covers:
 
 | Test file | Coverage |
 | --- | --- |
+| `primary-lorebooks.test.mjs` | Optional companion discovery, version fallback, both loading orders, teardown, exact names and visibility across source filters. |
+| `folder-actions.test.mjs` | Folder membership, hidden counts, cancellation, stale confirmations, move out, deletion, export and partial failures. |
 | `folder-bulk-add.test.mjs` | Exact lorebook identities, search/selection retention, current-folder exclusion, sequential saves, duplicate-submit prevention, partial failure and explicit retry, dirty-editor and teardown guards, one refresh, full latest-book metadata/entry preservation, and dialog controls/cleanup. |
 | `browser-loading.test.mjs` | Four-request concurrency, shared in-flight reads, yielding cached reads, failure and disposal, sorted rendering, collapse state, replacement rows, and refresh coalescing. |
 | `search-performance.test.mjs` | The 10,000-entry cache bound, updates and pruning at capacity, UID zero, searches that avoid entry traversal, staged match evaluation, hiding only confirmed misses, restoring partially filtered rows, identity guards, cleanup, and one final folder update. |

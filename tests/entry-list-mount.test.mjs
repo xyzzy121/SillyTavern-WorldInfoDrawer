@@ -7,6 +7,22 @@ const entries = {
   1: { uid: 1, comment: 'South', key: ['summer'] },
 };
 
+test('a primary header starts filtered and a forced editor mount keeps the book hidden', async () => {
+  const { slice, runtime } = await makeBooksView();
+  runtime.isPrimaryBookHidden = name => name === 'A';
+  await slice.renderBook('A', null, { entries });
+  const { dom } = runtime.cache.A;
+  assert.equal(dom.root.classList.contains('stwid--filter-visibility'), true);
+  dom.entryList.classList.remove('stwid--state-collapsed');
+  await slice.updateEntryDemand();
+  assert.deepEqual(Object.keys(dom.entry), []);
+  assert.equal(await slice.ensureBookRows('A', { force: true }), true);
+  assert.equal(dom.root.classList.contains('stwid--filter-visibility'), true);
+  assert.deepEqual(Object.keys(dom.entry), ['0', '1']);
+  await slice.updateEntryDemand();
+  assert.deepEqual(Object.keys(dom.entry), []);
+});
+
 test('a cold jump sizes the editor with the completed list detached, then publishes the same row once', async () => {
   const { slice, runtime } = await makeBooksView();
   const render = runtime.renderEntry;

@@ -52,6 +52,7 @@ const applyBookBrowserSearchFilter = async ({
 
   for (const [bookName, book] of books) {
     if (bookNames && !bookNames.has(bookName)) continue;
+    if (runtime.isPrimaryBookHidden?.(bookName)) continue;
     const entries = book.entries;
     const dom = book.dom;
     const entryDoms = dom?.entry;

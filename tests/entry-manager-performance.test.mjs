@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { createEntryManagerFilters } from '../src/entry-manager/logic/logic.filters.js';
+import { createScopeMemory, entryManagerRowKey, resolveManagerBooks } from '../src/entry-manager/logic/logic.scope.js';
 import { createWorkBudget } from '../src/shared/utils.js';
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -157,7 +158,12 @@ test('column filters walk scoped unsorted entries, skip absent rows, and avoid u
 async function scriptHarness({ getScope, count = 3, yieldTask = () => Promise.resolve() } = {}) {
   const entries = Array.from({ length: count }, (_, uid) => ({ book: 'A', data: { uid } })).reverse();
   const dom = { order: { tbody: new Element('tbody'), entries: { A: {} }, filter: {} } };
-  for (const entry of entries) dom.order.entries.A[entry.data.uid] = new Element('tr');
+  for (const entry of entries) {
+    const row = new Element('tr');
+    row.setAttribute('data-book', entry.book);
+    row.setAttribute('data-uid', entry.data.uid);
+    dom.order.entries.A[entry.data.uid] = row;
+  }
   const timers = new Map();
   const writes = [];
   const executed = [];
@@ -167,6 +173,7 @@ async function scriptHarness({ getScope, count = 3, yieldTask = () => Promise.re
     async execute() { executed.push(this.entry.uid); return { pipe: true }; }
   }
   const { buildFilterPanel } = await loadModule('../src/entry-manager/table/table.filter-panel.js', {
+    '../logic/logic.scope.js': { entryManagerRowKey },
     '../../shared/utils.js': {
       createWorkBudget: (options) => createWorkBudget({ ...options, now: () => 0, yieldTask }),
     },
@@ -207,6 +214,7 @@ test('scripts preserve sequential sort order and yield during reset and executio
   await h.start();
   assert.deepEqual(h.executed, h.entries.map((entry) => entry.data.uid));
   assert.equal(h.writes.length, 402);
+  assert.equal(h.panel.stwidScriptMatches.size, 201);
   assert.equal(yields, 4);
   assert.equal(h.error.hidden, true);
 });
@@ -305,6 +313,80 @@ test('an active script failure still reports its error', async () => {
   assert.match(h.error.textContent, /scope unavailable/);
 });
 
+test('manager scopes keep their origin through primary exclusions, empty results and folder changes', () => {
+  const cache = { A: { metadata: { folder: 'Maps' } }, B: { metadata: { folder: 'maps' } }, C: { metadata: {} } };
+  const hidden = new Set();
+  const panel = { isPrimaryBookHidden: (name) => hidden.has(name) };
+  const resolve = (origin, visible) => resolveManagerBooks(origin, visible, cache, panel);
+  const folder = { folderName: 'Maps' };
+  assert.deepEqual(resolve({}, ['C', 'B', 'A', 'B', 'missing']), ['A', 'B', 'C']);
+  assert.deepEqual(resolve(folder, ['A', 'C']), ['A']);
+  assert.deepEqual(resolve({ book: 'A' }, []), ['A'], 'Single-book mode ignores ordinary list filters');
+  hidden.add('A');
+  assert.deepEqual(resolve({ book: 'A' }, ['A']), []);
+  assert.deepEqual(resolve(folder, ['A', 'C']), []);
+  assert.deepEqual(resolve({}, ['A', 'C']), ['C']);
+  assert.deepEqual(resolve({}, []), []);
+  hidden.clear();
+  delete cache.A.metadata.folder;
+  assert.deepEqual(resolve(folder, ['A', 'B', 'C']), ['B']);
+  assert.deepEqual(resolve({ book: 'A' }, []), ['A']);
+});
+
+test('scope changes preserve drafts, script results and selection by book and UID without dispatching changes', () => {
+  const memory = createScopeMemory();
+  const makeRow = (book) => {
+    const row = new Element('tr');
+    row.setAttribute('data-book', book);
+    row.setAttribute('data-uid', 0);
+    row.selected = true;
+    row.input = { name: 'group', value: 'original', matches: () => true };
+    row.input.closest = () => ({ dataset: { col: 'group' }, closest: () => row });
+    row.stwidHydrateCell = () => ({ querySelector: () => row.input });
+    return row;
+  };
+  const a = makeRow('A'), b = makeRow('B');
+  a.selected = false;
+  a.dataset.stwidFilterScript = 'true';
+  const tbody = new Element('tbody');
+  let current = true;
+  memory.watch(tbody, () => current);
+  a.input.value = 'unfinished';
+  tbody.listeners.get('input')({ type: 'input', target: a.input });
+  const matches = new Set([entryManagerRowKey(b)]);
+  memory.capture([a, b], row => row.selected);
+  current = false;
+  let blocked = false;
+  tbody.listeners.get('change')({ type: 'change', target: a.input, stopImmediatePropagation: () => { blocked = true; } });
+  assert.equal(blocked, true);
+  memory.capture([], row => row.selected);
+  const rows = ['A', 'B', 'C'].map(makeRow);
+  for (const row of rows) memory.restore(row, (r, selected) => { r.selected = selected; },
+    (r, key, value) => { r.dataset[key] = String(value); }, matches);
+  assert.deepEqual(rows.map(r => r.input.value), ['unfinished', 'original', 'original']);
+  assert.deepEqual(rows.map(r => r.selected), [false, true, false]);
+  assert.deepEqual(rows.map(r => r.dataset.stwidFilterScript), ['true', undefined, 'true']);
+});
+
+test('revealing a book cannot bypass a script that rejected every entry', async () => {
+  const h = await scriptHarness({ getScope: async () => class {
+    scope = { setVariable() {} };
+    async compile() {}
+    async execute() { return { pipe: false }; }
+  } });
+  await h.start();
+  const memory = createScopeMemory();
+  memory.capture(Object.values(h.dom.order.entries.A), () => true);
+  const revealed = new Element('tr');
+  revealed.setAttribute('data-book', 'B');
+  revealed.setAttribute('data-uid', 0);
+  memory.restore(revealed, assert.fail, (row, key, filtered) => {
+    row.dataset[key] = String(filtered);
+  }, h.panel.stwidScriptMatches);
+  assert.equal(revealed.dataset.stwidFilterScript, 'true');
+  memory.restore(revealed, assert.fail, assert.fail, undefined);
+});
+
 async function renderHarness({ saveWorldInfo = async () => {}, ensureCustomDisplayIndex = () => [], yieldTask = () => Promise.resolve() } = {}) {
   const dom = { editor: new Element(), order: { entries: {}, filter: {}, toggle: new Element() } };
   dom.order.toggle.classList.add('stwid--state-active');
@@ -318,10 +400,15 @@ async function renderHarness({ saveWorldInfo = async () => {}, ensureCustomDispl
     buildEntryManagerTable: async ({ entries }) => {
       built.push(entries[0].book);
       const wrap = new Element();
+      wrap.remove = () => {
+        const root = dom.editor.children[0];
+        root.children = root.children.filter(child => child !== wrap);
+      };
       const tbody = new Element('tbody');
       dom.order.tbody = tbody;
       for (let uid = 0; uid < 401; uid++) {
         const row = new Element('tr');
+        row.selected = true;
         row.setAttribute('data-book', entries[0].book); row.setAttribute('data-uid', uid);
         tbody.append(row);
       }
@@ -331,6 +418,8 @@ async function renderHarness({ saveWorldInfo = async () => {}, ensureCustomDispl
   };
   const { createEntryManagerRenderer } = await loadModule('../src/entry-manager/bulk-editor-tab/bulk-editor-tab.js', {
     './bulk-editor-tab.sections.js': sections,
+    '../logic/logic.scope.js': { createScopeMemory, entryManagerRowKey },
+    '../../shared/multiselect-dropdown.js': { closeOpenMultiselectDropdownMenus() {} },
     '../../shared/book-reload.js': { registerBookReloadHooks() {} },
     '../table/table.body.character-filter.js': { registerCharacterFilterUpdateHook() {}, resetCharacterFilterCells() {} },
     '../../shared/utils.js': { createWorkBudget: (options) => createWorkBudget({ ...options, now: () => 0, yieldTask }) },
@@ -345,11 +434,193 @@ async function renderHarness({ saveWorldInfo = async () => {}, ensureCustomDispl
     syncEntryManagerOutletFilters: noOp, syncEntryManagerAutomationIdFilters: noOp,
     syncEntryManagerGroupFilters: noOp, syncEntryManagerCharacterFilterValueFilters: noOp,
     getEntryManagerRows: () => dom.order.tbody.children,
+    updateEntryManagerPreview: noOp, applyEntryManagerColumnVisibility: noOp,
+    isEntryManagerRowSelected: (row) => row.selected,
     setEntryManagerRowSelected: (row, selected) => { row.selected = selected; },
     updateEntryManagerSelectAllButton: noOp,
   });
   return { ...api, dom, built };
 }
+
+test('scope-only refresh keeps the toolbar and dirty controls mounted, restores selections and never saves', async () => {
+  const saves = [];
+  const h = await renderHarness({
+    saveWorldInfo: async (name) => { saves.push(name); },
+    ensureCustomDisplayIndex: (book) => [book],
+  });
+  await h.renderEntryManager('A');
+  const root = h.dom.editor.children[0];
+  const controls = root.children[1];
+  controls.value = 'unapplied';
+  const old = h.dom.order.tbody;
+  old.children[1].selected = false;
+  await h.renderEntryManager('A', { scopeOnly: true });
+  assert.equal(h.dom.editor.children[0], root);
+  assert.equal(root.children[1], controls);
+  assert.equal(controls.value, 'unapplied');
+  assert.equal(root.children.length, 4);
+  assert.notEqual(h.dom.order.tbody, old);
+  assert.equal(h.dom.order.tbody.children[1].selected, false);
+  assert.equal(h.dom.order.tbody.children[0].selected, true);
+  assert.deepEqual(saves, ['A']);
+});
+
+function loadBulkHelpers({ yieldTask = () => {}, mirror = () => {} } = {}) {
+  return loadModule('../src/entry-manager/bulk-editor-tab/bulk-edit-row.helpers.js', {
+    '../entry-manager.utils.js': { setTooltip() {} },
+    '../../shared/constants.js': { ENTRY_MANAGER_RECURSION_OPTIONS: [] },
+    '../../shared/utils.js': { maybeYieldToEventLoop: yieldTask },
+    '../../shared/original-data.js': { mirrorEntryFieldsToOriginalData: mirror },
+    '../../shared/book-reload.js': { reloadBooksFromDisk: assert.fail },
+  }, { HTMLElement: Element, document: { createElement: (tag) => new Element(tag) } });
+}
+
+test('a replaced table cancels pending bulk actions and skipped saves leave changes dirty', async () => {
+  const helpers = await loadBulkHelpers();
+  const tbody = new Element('tbody'), row = new Element('tr'), applyButton = new Element();
+  row.setAttribute('data-book', 'A');
+  row.setAttribute('data-uid', 0);
+  tbody.append(row);
+  const cache = { A: { entries: { 0: { uid: 0 } } } };
+  const dom = { order: { tbody } };
+  const args = { applyButton, cache, dom, isEntryManagerRowSelected: () => true, buildSavePayload: () => ({}) };
+  applyButton.classList.add(helpers.APPLY_DIRTY_CLASS);
+  await helpers.runBulkTargetsApply({
+    ...args, prepare: async () => { dom.order.tbody = new Element('tbody'); },
+    applyToTarget: assert.fail, saveWorldInfo: assert.fail,
+  });
+  assert.equal(applyButton.classList.contains(helpers.APPLY_DIRTY_CLASS), true);
+  dom.order.tbody = tbody;
+  await helpers.runBulkTargetsApply({ ...args, applyToTarget() {}, saveWorldInfo: () => false });
+  assert.equal(applyButton.classList.contains(helpers.APPLY_DIRTY_CLASS), true);
+  const [target] = helpers.getBulkTargets([row], cache, () => true);
+  cache.A.entries[0] = { uid: 0 };
+  assert.equal(helpers.isBulkTargetCurrent(target, cache), false);
+  row.isConnected = false;
+  assert.equal(helpers.getBulkTargets([row], cache, () => true).length, 0);
+});
+
+test('a save echo during a position refresh updates remaining deferred and mounted rows from live data', async () => {
+  const gate = deferred();
+  const helpers = await loadBulkHelpers({ yieldTask: () => gate.promise });
+  const { buildBulkPositionSection } = await loadModule('../src/entry-manager/bulk-editor-tab/bulk-edit-row.position.js', {
+    './bulk-edit-row.helpers.js': helpers,
+    '../entry-manager.utils.js': { setTooltip() {} },
+    '../../shared/original-data.js': { mirrorEntryFieldsToOriginalData() {} },
+    '../../shared/multiselect-dropdown.js': {
+      MULTISELECT_DROPDOWN_CLOSE_HANDLER: Symbol(), closeOpenMultiselectDropdownMenus() {},
+      wireMultiselectDropdownKeyboardNavigation: () => ({ handleKeydown() {} }),
+    },
+  }, { document: { createElement: (tag) => new Element(tag) }, localStorage: { getItem: () => null } });
+  const tbody = new Element('tbody'), applyRegistry = [], cache = { A: { entries: {} } };
+  const labels = ['↑Char', '↓Char', '↑AN'];
+  const input = new Element('select');
+  for (let uid = 0; uid < 204; uid++) {
+    cache.A.entries[uid] = { uid, position: 0 };
+    const tr = new Element('tr');
+    tr.setAttribute('data-book', 'A');
+    tr.setAttribute('data-uid', uid);
+    tr.querySelector = () => uid === 202 ? input : null;
+    tr.preview = labels[0];
+    tr.stwidRefreshPending = () => { tr.preview = labels[cache.A.entries[uid]?.position]; };
+    tbody.append(tr);
+  }
+  const saves = [];
+  const { positionContainer } = buildBulkPositionSection({
+    dom: { order: { tbody } }, cache, applyRegistry, isEntryManagerRowSelected: () => true,
+    saveWorldInfo: (name, data) => { saves.push(data); },
+    buildSavePayload: (name) => structuredClone(cache[name]),
+    getPositionOptions: () => labels.map((label, value) => ({ value, label })),
+    applyEntryManagerPositionFilterToRow: (tr, entry) => { tr.filteredPosition = entry.position; },
+    isOutletPosition: () => false, debounce: (fn) => fn,
+  });
+  positionContainer.find(el => el.tagName === 'select').value = '1';
+  const run = applyRegistry[0].runApply();
+  assert.equal(saves.length, 1);
+  assert.ok(Object.values(saves[0].entries).every(entry => entry.position === 1));
+  assert.equal(tbody.children[199].preview, labels[1]);
+  assert.equal(tbody.children[203].preview, labels[0]);
+  // The host sends cloned entries back before the next UI batch. A later
+  // change may also remove a row, remap its UID, or replace a saved value.
+  cache.A.entries = structuredClone(saves[0].entries);
+  delete cache.A.entries[200];
+  tbody.children[201].setAttribute('data-uid', 400);
+  cache.A.entries[202].position = 2;
+  gate.resolve();
+  await run;
+  assert.equal(tbody.children[200].filteredPosition, undefined);
+  assert.equal(tbody.children[201].filteredPosition, undefined);
+  assert.equal(input.value, '2');
+  assert.equal(tbody.children[202].filteredPosition, 2);
+  assert.equal(tbody.children[203].preview, labels[1]);
+  assert.equal(saves.length, 1);
+});
+
+test('a mid-batch scope change never leaves partial or unsent cache writes behind', async () => {
+  const gate = deferred();
+  const helpers = await loadBulkHelpers({
+    yieldTask: () => gate.promise,
+    mirror: (book, entry) => { book.shadow[entry.uid] = entry.order; },
+  });
+  const tbody = new Element('tbody'), applyButton = new Element();
+  const dom = { order: { tbody } };
+  const cache = { A: { entries: {}, shadow: {} }, B: { entries: {}, shadow: {} } };
+  for (let uid = 0; uid < 201; uid++) {
+    for (const book of ['A', 'B']) {
+      const row = new Element('tr');
+      row.setAttribute('data-book', book);
+      row.setAttribute('data-uid', uid);
+      row.querySelector = () => null;
+      cache[book].entries[uid] = { uid, order: -1 };
+      cache[book].shadow[uid] = -1;
+      tbody.append(row);
+    }
+  }
+  const saves = [];
+  applyButton.classList.add(helpers.APPLY_DIRTY_CLASS);
+  const run = helpers.runBulkNumericFieldApply({
+    dom, cache, applyButton, isEntryManagerRowSelected: () => true,
+    resolveValue: (_, index) => index, entryField: 'order', rowInputName: 'order',
+    buildSavePayload: (name) => Object.values(cache[name].entries).map(entry => entry.order),
+    saveWorldInfo: (name, payload) => { saves.push([name, payload]); },
+  });
+  const expected = Array.from({ length: 201 }, (_, i) => 2 * i);
+  assert.deepEqual(saves, [['A', expected]], 'the full book was submitted before the first DOM yield');
+  assert.deepEqual(Object.values(cache.A.shadow), expected);
+  dom.order.tbody = new Element('tbody');
+  gate.resolve();
+  await run;
+  assert.equal(saves.length, 1);
+  assert.ok(Object.values(cache.B.entries).every(entry => entry.order === -1));
+  assert.ok(Object.values(cache.B.shadow).every(value => value === -1));
+  assert.equal(applyButton.classList.contains(helpers.APPLY_DIRTY_CLASS), true);
+});
+
+test('revoking a book while the previous save is in flight prevents cache and shadow writes', async () => {
+  const gate = deferred();
+  const helpers = await loadBulkHelpers();
+  const tbody = new Element('tbody'), applyButton = new Element();
+  const cache = { A: { entries: { 0: { uid: 0 } } }, B: { entries: { 0: { uid: 0 } } } };
+  const hidden = new Set();
+  const dom = { order: { tbody, canSaveBook: name => !hidden.has(name) } };
+  for (const book of ['A', 'B']) {
+    const row = new Element('tr');
+    row.setAttribute('data-book', book);
+    row.setAttribute('data-uid', 0);
+    tbody.append(row);
+  }
+  const committed = [], sent = [];
+  const run = helpers.runBulkTargetsApply({
+    dom, cache, applyButton, isEntryManagerRowSelected: () => true,
+    commit: target => committed.push(target.bookName), applyToTarget() {},
+    buildSavePayload: name => name, saveWorldInfo: name => { sent.push(name); return gate.promise; },
+  });
+  hidden.add('B');
+  gate.resolve();
+  await run;
+  assert.deepEqual(committed, ['A']);
+  assert.deepEqual(sent, ['A']);
+});
 
 test('a render superseded during custom-order saving cannot build or append a table', async () => {
   const save = deferred();

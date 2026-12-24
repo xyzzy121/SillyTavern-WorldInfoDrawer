@@ -4,16 +4,14 @@ import {
   closeOpenMultiselectDropdownMenus,
   wireMultiselectDropdownKeyboardNavigation,
 } from '../../shared/multiselect-dropdown.js';
-import { maybeYieldToEventLoop } from '../../shared/utils.js';
 import { mirrorEntryFieldsToOriginalData } from '../../shared/original-data.js';
 import {
-  BULK_APPLY_BATCH_SIZE,
   APPLY_DIRTY_CLASS,
   createLabeledBulkContainer,
   createApplyButton,
   getSafeTbodyRows,
   getBulkTargets,
-  saveUpdatedBooks,
+  applyBulkChanges,
   withApplyButtonLock,
 } from './bulk-edit-row.helpers.js';
 
@@ -29,25 +27,18 @@ function runBulkApplyForSelectedEntries({
   saveWorldInfo,
   buildSavePayload,
   applyButton,
-  perTargetUpdate,
+  commit,
+  applyToTarget,
   afterTargetsUpdate,
 }) {
   return async function runBulkApply() {
     const rows = getSafeTbodyRows(dom);
     if (!rows) return;
     const targets = getBulkTargets(rows, cache, isEntryManagerRowSelected);
-    const books = new Set();
-    for (let i = 0; i < targets.length; i++) {
-      books.add(targets[i].bookName);
-      perTargetUpdate(targets[i]);
-      targets[i].tr.stwidRefreshPending?.();
-      if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
-    }
-    afterTargetsUpdate?.(targets);
-    dom.order.refreshSelectionCount?.();
-    const { failedBooks } = await saveUpdatedBooks(books, saveWorldInfo, buildSavePayload);
-    // Leave the row marked dirty when a book did not save, so the user can retry.
-    if (failedBooks.length === 0) applyButton.classList.remove(APPLY_DIRTY_CLASS);
+    if (!targets.length) return;
+    await applyBulkChanges({
+      targets, dom, cache, saveWorldInfo, buildSavePayload, applyButton, commit, applyToTarget, afterTargetsUpdate,
+    });
   };
 }
 
@@ -106,13 +97,16 @@ function buildBulkPositionControls({
         saveWorldInfo,
         buildSavePayload,
         applyButton: applyPosition,
-        perTargetUpdate: ({ tr, bookName, uid, entryData }) => {
+        commit: ({ bookName, entryData }) => {
           entryData.position = nextPosition;
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['position']);
+        },
+        applyToTarget: ({ tr, bookName, uid, entryData }) => {
+          const position = String(entryData.position);
           const domPos = cache?.[bookName]?.dom?.entry?.[uid]?.position;
-          if (domPos) domPos.value = value;
+          if (domPos) domPos.value = position;
           const rowPosition = tr.querySelector('[name="position"]');
-          if (rowPosition) rowPosition.value = value;
+          if (rowPosition) rowPosition.value = position;
           tr.stwidRefreshCell?.('outlet');
           applyEntryManagerPositionFilterToRow(tr, entryData);
         },
@@ -176,11 +170,13 @@ function buildBulkDepthControls({
         saveWorldInfo,
         buildSavePayload,
         applyButton: applyDepth,
-        perTargetUpdate: ({ tr, bookName, entryData }) => {
+        commit: ({ bookName, entryData }) => {
           entryData.depth = parsedDepth;
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['depth']);
+        },
+        applyToTarget: ({ tr, entryData }) => {
           const rowDepth = tr.querySelector('[name="depth"]');
-          if (rowDepth) rowDepth.value = parsedDepth !== undefined ? String(parsedDepth) : '';
+          if (rowDepth) rowDepth.value = String(entryData.depth ?? '');
         },
       })();
     });
@@ -361,11 +357,13 @@ function buildBulkOutletControls({
         saveWorldInfo,
         buildSavePayload,
         applyButton: applyOutlet,
-        perTargetUpdate: ({ tr, bookName, entryData }) => {
+        commit: ({ bookName, entryData }) => {
           entryData.outletName = value;
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['outletName']);
+        },
+        applyToTarget: ({ tr, entryData }) => {
           const rowOutlet = tr.querySelector('[name="outletName"]');
-          if (rowOutlet) rowOutlet.value = value;
+          if (rowOutlet) rowOutlet.value = entryData.outletName ?? '';
         },
         afterTargetsUpdate: (targets) => {
           syncEntryManagerOutletFilters();

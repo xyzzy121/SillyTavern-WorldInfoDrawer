@@ -205,8 +205,7 @@ export function setupEntryManagerSorting({
   const saveCustomOrder = async () => {
     setEntryManagerSort(SORT.CUSTOM, SORT_DIRECTION.ASCENDING);
     const rows = getRows();
-    const booksUpdated = new Set();
-    const nextIndexByBook = new Map();
+    const byBook = new Map();
     for (const row of rows) {
       const bookName = row.getAttribute('data-book');
       const uid = row.getAttribute('data-uid');
@@ -214,17 +213,22 @@ export function setupEntryManagerSorting({
       if (!cache[bookName]?.entries) continue;
       const entry = cache[bookName].entries[uid];
       if (!entry) continue;
-      const nextIndex = nextIndexByBook.get(bookName) ?? 0;
-      entry.extensions ??= {};
-      if (entry.extensions.display_index !== nextIndex) {
-        entry.extensions.display_index = nextIndex;
-        mirrorEntryFieldsToOriginalData(cache[bookName], entry, ['displayIndex']);
-        booksUpdated.add(bookName);
-      }
-      nextIndexByBook.set(bookName, nextIndex + 1);
+      if (!byBook.has(bookName)) byBook.set(bookName, []);
+      byBook.get(bookName).push({ uid, entry });
     }
-    for (const bookName of booksUpdated) {
-      await enqueueSave(bookName);
+    for (const [bookName, group] of byBook) {
+      if (!isCurrent()) return;
+      if (dom.order.canSaveBook?.(bookName) === false ||
+          group.some(({ uid, entry }) => cache[bookName]?.entries?.[uid] !== entry)) continue;
+      let changed = false;
+      for (const [index, { entry }] of group.entries()) {
+        if (entry.extensions?.display_index === index) continue;
+        entry.extensions ??= {};
+        entry.extensions.display_index = index;
+        mirrorEntryFieldsToOriginalData(cache[bookName], entry, ['displayIndex']);
+        changed = true;
+      }
+      if (changed) await enqueueSave(bookName);
     }
   };
 

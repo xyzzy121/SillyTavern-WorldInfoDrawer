@@ -4,7 +4,7 @@ const sameFolder = (left, right) =>
   typeof left === 'string' && left.toLowerCase() === right.toLowerCase();
 
 // Names are identities, never normalized or used as selectors/HTML.
-export function createFolderBookSelection({ folderName, getWorldNames, cache }) {
+export function createFolderBookSelection({ folderName, getWorldNames, cache, isPrimaryBookHidden }) {
   const selected = new Set();
   const names = [...new Set(getWorldNames())].sort((a, b) => a.localeCompare(b));
   const getEntry = (name) => {
@@ -14,11 +14,11 @@ export function createFolderBookSelection({ folderName, getWorldNames, cache }) 
   };
   const entries = (query = '') => {
     const search = query.toLowerCase();
-    return names.map(getEntry).filter(({ name, folder }) =>
+    return names.filter((name) => !isPrimaryBookHidden?.(name)).map(getEntry).filter(({ name, folder }) =>
       name.toLowerCase().includes(search) || (folder ?? '').toLowerCase().includes(search));
   };
   const select = (name, checked) => {
-    if (!names.includes(name)) return;
+    if (!names.includes(name) || isPrimaryBookHidden?.(name)) return;
     const entry = getEntry(name);
     if (checked && entry.available && !entry.inDestination) selected.add(name);
     else selected.delete(name);
@@ -27,6 +27,11 @@ export function createFolderBookSelection({ folderName, getWorldNames, cache }) 
     entries,
     selected,
     select,
+    removeHiddenSelections() {
+      for (const name of selected) {
+        if (isPrimaryBookHidden?.(name)) selected.delete(name);
+      }
+    },
     selectVisible(query) {
       for (const entry of entries(query)) {
         if (entry.available && !entry.inDestination) selected.add(entry.name);
@@ -37,7 +42,7 @@ export function createFolderBookSelection({ folderName, getWorldNames, cache }) 
 }
 
 export function createFolderAssignmentBatch({
-  folderName, selection, getWorldNames, cache, setBookFolder, refreshList,
+  folderName, selection, getWorldNames, cache, setBookFolder, refreshList, isPrimaryBookHidden,
   isDirtyCheck = () => false, isCurrent = () => true,
 }) {
   let busy = false;
@@ -63,7 +68,10 @@ export function createFolderAssignmentBatch({
           }
           const name = selectedNames[i];
           const existing = new Set(getWorldNames());
-          if (!existing.has(name) || (Object.hasOwn(cache, name) && sameFolder(getFolderFromMetadata(cache[name]?.metadata), folderName))) {
+          // An earlier save can yield while a character is relinked or the picker
+          // drops a newly hidden selection. Never submit that stale choice.
+          if (!selection.selected.has(name) || isPrimaryBookHidden?.(name) || !existing.has(name) ||
+              (Object.hasOwn(cache, name) && sameFolder(getFolderFromMetadata(cache[name]?.metadata), folderName))) {
             selection.selected.delete(name);
             result.skipped.push(name);
             continue;

@@ -12,6 +12,8 @@ import {
 } from '../table/table.body.character-filter.js';
 import { createWorkBudget } from '../../shared/utils.js';
 import { BULK_APPLY_BATCH_SIZE } from './bulk-edit-row.helpers.js';
+import { createScopeMemory, entryManagerRowKey } from '../logic/logic.scope.js';
+import { closeOpenMultiselectDropdownMenus } from '../../shared/multiselect-dropdown.js';
 
 const resetBulkEditRow = (cleanupBulkEditRowRef) => {
   if (typeof cleanupBulkEditRowRef.current === 'function') {
@@ -71,6 +73,7 @@ const saveCustomDisplayIndexForBooks = async ({
 
 const persistCustomSortOrderIfNeeded = async ({
   book,
+  isRenderCurrent,
   entryManagerState,
   SORT,
   ensureCustomDisplayIndex,
@@ -79,7 +82,7 @@ const persistCustomSortOrderIfNeeded = async ({
 }) => {
   if (entryManagerState.sort !== SORT.CUSTOM) return;
 
-  const updatedBooks = ensureCustomDisplayIndex(book);
+  const updatedBooks = ensureCustomDisplayIndex(book, isRenderCurrent);
   try {
     await saveCustomDisplayIndexForBooks({
       updatedBooks,
@@ -92,15 +95,12 @@ const persistCustomSortOrderIfNeeded = async ({
   }
 };
 
-/** Identifies a table row across a re-render (rows themselves are rebuilt). */
-const entryManagerRowKey = (row) =>
-  JSON.stringify([row.getAttribute('data-book'), row.getAttribute('data-uid')]);
-
 const renderEntryManager = async ({
   isRenderCurrent,
   createEntryManagerRowFilter,
   book = null,
   selectedRowKeys = null,
+  scopeOnly = false,
   cleanupBulkEditRowRef,
   dom,
   cache,
@@ -187,17 +187,21 @@ const renderEntryManager = async ({
     getEditorPanelApi,
   });
 
-  await persistCustomSortOrderIfNeeded({
+  // Bulk and sort actions authorize each book at dispatch. Inline edits are
+  // authorized on enqueue instead, so their queue uses the host directly.
+  const saveEligibleBook = (name, ...args) =>
+    dom.order.canSaveBook?.(name) === false ? false : saveWorldInfo(name, ...args);
+  if (!scopeOnly) await persistCustomSortOrderIfNeeded({
     book,
+    isRenderCurrent,
     entryManagerState,
     SORT,
     ensureCustomDisplayIndex,
-    saveWorldInfo,
+    saveWorldInfo: saveEligibleBook,
     buildSavePayload,
   });
 
   if (!isRenderCurrent()) return;
-  const entries = getEntryManagerEntries(book);
   const entryManagerRootEl = buildEntryManagerRootEl({
     entryManagerState,
     applyEntryManagerColumnVisibility,
@@ -222,7 +226,7 @@ const renderEntryManager = async ({
     setEntryManagerSort,
     applyEntryManagerSortToDom,
     ensureCustomDisplayIndex,
-    saveWorldInfo,
+    saveWorldInfo: saveEligibleBook,
     buildSavePayload,
     appendSortOptions,
     getEntryManagerEntries,
@@ -274,8 +278,8 @@ const renderEntryManager = async ({
     hljs,
     isTrueBoolean,
   });
-  const orderTableWrapEl = await buildEntryManagerTable({
-    isRenderCurrent,
+  const buildTable = (current, entries = getEntryManagerEntries(book)) => buildEntryManagerTable({
+    isRenderCurrent: current,
     createEntryManagerRowFilter,
     entries,
     entryManagerState,
@@ -330,6 +334,7 @@ const renderEntryManager = async ({
     filterIndicatorRefs,
   });
 
+  let orderTableWrapEl = await buildTable(isRenderCurrent);
   // The table build yields to the browser between row batches; if a newer
   // render took over during a yield, dom.order.tbody no longer belongs to
   // this render — drop this stale result instead of appending a second root.
@@ -358,7 +363,50 @@ const renderEntryManager = async ({
 
   entryManagerRootEl.append(entryManagerTabDockEl, entryManagerTabsEl, filterEl, orderTableWrapEl);
   dom.editor.append(entryManagerRootEl);
+  const memory = createScopeMemory();
+  memory.watch(dom.order.tbody, isRenderCurrent);
   dom.order.hydration?.start(orderTableWrapEl);
+
+  // Changing book eligibility is a view operation. Keep the toolbar, bulk
+  // controls (including unapplied picker choices) and filter text in place.
+  return async (current) => {
+    if (orderTableWrapEl) {
+      memory.capture(getEntryManagerRows(), isEntryManagerRowSelected);
+      closeOpenMultiselectDropdownMenus(null, orderTableWrapEl);
+      orderTableWrapEl.remove();
+      orderTableWrapEl = null;
+    }
+    dom.order.filter.cancel?.();
+    dom.order.hydration?.dispose();
+    dom.order.hydration = undefined;
+    dom.order.entries = {};
+    // Finish any column reveal whose callback was cancelled with the old table.
+    applyEntryManagerColumnVisibility(entryManagerRootEl);
+    const columns = JSON.stringify(entryManagerState.columns);
+    syncEntryManagerOutletFilters();
+    syncEntryManagerAutomationIdFilters();
+    syncEntryManagerGroupFilters();
+    syncEntryManagerCharacterFilterValueFilters();
+    const entries = getEntryManagerEntries(book);
+    updateEntryManagerPreview(entries);
+    const next = await buildTable(current, entries);
+    if (!current() || !next?.contains(dom.order.tbody)) return;
+    const checkpoint = createWorkBudget({ maxItems: BULK_APPLY_BATCH_SIZE });
+    for (const row of getEntryManagerRows()) {
+      memory.restore(row, setEntryManagerRowSelected, setEntryManagerRowFilterState, dom.order.filter.root?.stwidScriptMatches);
+      const pause = checkpoint();
+      if (pause) await pause;
+      if (!current()) return;
+    }
+    orderTableWrapEl = next;
+    memory.watch(dom.order.tbody, current);
+    refreshDisplayToolbar();
+    updateEntryManagerSelectAllButton();
+    refreshSelectionCount();
+    entryManagerRootEl.append(next);
+    dom.order.hydration?.start(next);
+    if (columns !== JSON.stringify(entryManagerState.columns)) applyEntryManagerColumnVisibility(entryManagerRootEl);
+  };
 };
 
 const createEntryManagerRenderer = ({
@@ -433,7 +481,11 @@ const createEntryManagerRenderer = ({
   getEditorPanelApi,
 }) => {
   const cleanupBulkEditRowRef = { current: null };
-  dom.order.cleanup = () => resetBulkEditRow(cleanupBulkEditRowRef);
+  let refreshTable;
+  dom.order.cleanup = () => {
+    refreshTable = undefined;
+    resetBulkEditRow(cleanupBulkEditRowRef);
+  };
   let renderGeneration = 0;
 
   // E8/E8b — hooks the existing World Info update path (no new listener) so an
@@ -441,16 +493,19 @@ const createEntryManagerRenderer = ({
   // the cell. Registered here, once, for the same reason as the reload hooks.
   registerCharacterFilterUpdateHook();
 
-  const renderEntryManagerForBook = async (book = null, { selectedRowKeys = null } = {}) => {
+  const renderEntryManagerForBook = async (book = null, { selectedRowKeys = null, scopeOnly = false } = {}) => {
     const generation = ++renderGeneration;
     const isRenderCurrent = () => generation === renderGeneration &&
       dom.order.toggle?.classList.contains('stwid--state-active');
     try {
-      await renderEntryManager({
+      if (scopeOnly && refreshTable) return await refreshTable(isRenderCurrent);
+      refreshTable = undefined;
+      const refresh = await renderEntryManager({
         isRenderCurrent,
         createEntryManagerRowFilter,
         book,
         selectedRowKeys,
+        scopeOnly,
         cleanupBulkEditRowRef,
         dom,
         cache,
@@ -521,6 +576,7 @@ const createEntryManagerRenderer = ({
         $,
         getEditorPanelApi,
       });
+      if (isRenderCurrent()) refreshTable = refresh;
     } catch (error) {
       // An obsolete render must not close or report failure against the current
       // editor. The request that still owns the UI retains normal error handling.

@@ -48,7 +48,8 @@ import {
   createApplyButton,
   getSafeTbodyRows,
   getBulkTargets,
-  saveUpdatedBooks,
+  isBulkTargetCurrent,
+  applyBulkChanges,
   withApplyButtonLock,
 } from './bulk-edit-row.helpers.js';
 
@@ -462,10 +463,13 @@ export function buildBulkCharacterFilterSection({
       // R18c — Clear all confirms at every selection size; Replace and Remove
       // never do. Cancelling or pressing Escape writes nothing at all.
       if (mode === MODE_CLEAR && !(await confirmClearAll(targets.length))) return;
+      if (mode === MODE_CLEAR && targets.some(({ tr }) =>
+        !isEntryManagerRowSelected(tr) || tr.classList.contains('stwid--state-filtered'))) return;
 
-      const books = new Set();
+      const changes = [];
       for (let i = 0; i < targets.length; i++) {
-        const { tr, bookName, uid, entryData } = targets[i];
+        if (!isBulkTargetCurrent(targets[i], cache)) return;
+        const { entryData } = targets[i];
         const next = computeBulkCharacterFilterValue({ entry: entryData, mode, selection });
         // An entry the mode does not actually change is left alone, and its book
         // is not marked for saving. Without this, a Remove that matches nothing
@@ -473,26 +477,25 @@ export function buildBulkCharacterFilterSection({
         // through, turning a legacy numeric tag ID into a string in entries the
         // user never touched.
         if (!isSameCharacterFilterValue(entryData.characterFilter, next)) {
-          books.add(bookName);
+          changes.push({ ...targets[i], next });
+        }
+        if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
+      }
+      await applyBulkChanges({
+        targets: changes, dom, cache, saveWorldInfo, buildSavePayload, applyButton,
+        commit({ bookName, entryData, next }) {
           setCharacterFilterValue(entryData, next);
           // R25b — a deleted key mirrors as `undefined`, exactly as the host does.
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['characterFilter']);
+        },
+        applyToTarget({ tr, bookName, uid, entryData }) {
           // The cell owns its own rendering; ask it to re-read rather than reach
           // into its DOM from here.
           if (!refreshCharacterFilterCell(bookName, uid, entryData)) {
             refreshCharacterFilterRowFilters(tr, entryData);
           }
-          tr.stwidRefreshPending?.();
-        }
-        if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
-      }
-      dom.order.refreshSelectionCount?.();
-
-      // R18 — the existing serializer, which reports and reloads its own failed
-      // books (ticket 02); it does not throw.
-      const { failedBooks } = await saveUpdatedBooks(books, saveWorldInfo, buildSavePayload);
-      // Leave the row marked dirty when a book did not save, so the user can retry.
-      if (failedBooks.length === 0) applyButton.classList.remove(APPLY_DIRTY_CLASS);
+        },
+      });
     });
   };
 

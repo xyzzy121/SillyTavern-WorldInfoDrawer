@@ -428,6 +428,7 @@ const createFilterSyncHelpers = ({
 
   const clearEntryManagerScriptFilters = () => {
     dom.order.filter.cancel?.();
+    if (dom.order.filter.root) delete dom.order.filter.root.stwidScriptMatches;
     forEachEntryRowInBook(entryManagerState.book, ({ row }) => {
       setEntryManagerRowFilterState(row, FILTER_DATASET_KEYS.script, false);
     });
