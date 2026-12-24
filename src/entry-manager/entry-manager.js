@@ -522,10 +522,17 @@ export const initEntryManager = ({
 
   const applyEntryManagerColumnVisibility = (root) => {
     if (!root) return;
+    const apply = () => {
+      for (const [key, visible] of Object.entries(entryManagerState.columns)) {
+        root.classList.toggle(`stwid--hide-col-${key}`, !visible);
+      }
+    };
+    // Reveal the header and its cells together, after every row has caught up.
+    if (!dom.order.hydration) return apply();
     for (const [key, visible] of Object.entries(entryManagerState.columns)) {
-      root.classList.toggle(`stwid--hide-col-${key}`, !visible);
+      if (!visible) root.classList.add(`stwid--hide-col-${key}`);
     }
-    void dom.order.hydration?.refreshColumns();
+    void dom.order.hydration.refreshColumns(apply);
   };
 
   const {

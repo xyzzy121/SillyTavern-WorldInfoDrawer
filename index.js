@@ -56,7 +56,6 @@ let currentEditor = null;
 let listPanelApi;
 let editorPanelApi;
 let featureSettingsRoot = null;
-let lastAppliedFolderGroupingVisibility = null;
 
 const setCurrentEditor = (value) => {
   currentEditor = value;
@@ -158,14 +157,15 @@ const drawerApi = initDrawer({
 listPanelApi = drawerApi.listPanelApi;
 editorPanelApi = drawerApi.editorPanelApi;
 
+// The startup list already reads this setting. Mounting the settings panel
+// must not cancel that load or request a second pass when it finishes later.
+let lastAppliedFolderGroupingVisibility = Boolean(Settings.instance.featureFolderGrouping);
+
 const applyFolderGroupingVisibility = (enabled) => {
   const visible = Boolean(enabled);
   drawerApi.setFolderControlsVisibility?.(visible);
+  // The list owns folder visibility, including folders hidden by search.
   listPanelApi?.setFolderGroupingVisibility?.(visible);
-  for (const folder of document.querySelectorAll('.stwid--folder')) {
-    if (!(folder instanceof HTMLElement)) continue;
-    folder.hidden = !visible;
-  }
   if (lastAppliedFolderGroupingVisibility === visible) {
     return;
   }

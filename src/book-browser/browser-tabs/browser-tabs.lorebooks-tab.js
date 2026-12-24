@@ -126,12 +126,17 @@ function createCollapseAllToggle({ dom, cache, getListPanelApi }) {
       if (myGeneration !== collapseAllGeneration) return;
       const name = bookNames[i];
       if (!cache[name]) continue; // book removed during a yield
-      listPanelApi.setBookCollapsed(name, shouldCollapse, { updateToggle: false });
+      listPanelApi.setBookCollapsed(name, shouldCollapse, { updateToggle: false, updateDemand: false });
       const pause = checkpoint();
       if (pause) await pause;
     }
     if (myGeneration !== collapseAllGeneration) return;
     listPanelApi.updateCollapseAllToggle();
+    // Reconcile pinned and visible rows once, after the winning click has
+    // applied the whole batch, rather than scanning the library per header.
+    void listPanelApi.updateEntryDemand().catch((error) => {
+      console.warn('[STWID] Failed to render book entries after a bulk toggle.', error);
+    });
   });
 
   return collapseAllToggle;

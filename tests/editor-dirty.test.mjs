@@ -35,7 +35,7 @@ const deferred = () => {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 };
-const createEditor = async ({ fields = {}, controls = [], onCloseMenus = () => {}, renderHeader = async () => '', beforeBuild = async () => {}, mobile } = {}) => {
+const createEditor = async ({ fields = {}, controls = [], onCloseMenus = () => {}, renderHeader = async () => '', beforeBuild = async () => {}, mobile, cache } = {}) => {
   const media = {
     matches: Boolean(mobile),
     addEventListener: (_, callback) => { media.listener = callback; },
@@ -56,13 +56,14 @@ const createEditor = async ({ fields = {}, controls = [], onCloseMenus = () => {
     await readFile(new URL('../src/editor-panel/editor-panel.js', import.meta.url), 'utf8'),
     { context },
   );
+  const navigation = new SourceTextModule(navigationSource, { context });
   await module.link((specifier) => {
     if (specifier.endsWith('entry-toggle-a11y.js')) {
       return new SyntheticModule(['applyEntryToggleA11y'], function () {
         this.setExport('applyEntryToggleA11y', applyEntryToggleA11y);
       }, { context });
     }
-    if (specifier.endsWith('entry-navigation.js')) return new SourceTextModule(navigationSource, { context });
+    if (specifier.endsWith('entry-navigation.js')) return navigation;
     if (specifier.endsWith('multiselect-dropdown.js')) {
       return new SyntheticModule(['closeOpenMultiselectDropdownMenus'], function () {
         this.setExport('closeOpenMultiselectDropdownMenus', onCloseMenus);
@@ -94,6 +95,7 @@ const createEditor = async ({ fields = {}, controls = [], onCloseMenus = () => {
   let model = null;
   const api = module.namespace.initEditorPanel({
     dom,
+    cache,
     renderTemplateAsync: renderHeader,
     getWorldEntry: async (name, __, entry) => {
       await beforeBuild(name, entry);
@@ -102,7 +104,11 @@ const createEditor = async ({ fields = {}, controls = [], onCloseMenus = () => {
       entryDom.append(...controls);
       return [entryDom];
     },
-    buildSavePayload: () => ({ entries: { 0: { uid: 0, ...fields }, 1: { uid: 1, ...fields } } }),
+    buildSavePayload: (name) => {
+      const book = cache?.[name];
+      if (book) return structuredClone({ ...book.extras, entries: book.entries, metadata: book.metadata });
+      return { entries: { 0: { uid: 0, ...fields }, 1: { uid: 1, ...fields } } };
+    },
     setCurrentEditor: (value) => { currentEditor = value; },
     getSelectFrom: () => null,
     selectEnd: () => {},
@@ -110,12 +116,15 @@ const createEditor = async ({ fields = {}, controls = [], onCloseMenus = () => {
   return {
     api,
     dom,
+    cache,
+    media,
+    navigation: navigation.namespace,
     get model() { return model; },
     get currentEditor() { return currentEditor; },
     open: (name, uid) => api.openEntryEditor({
       name,
-      entry: { uid },
-      entryDom: new Element(),
+      entry: cache?.[name]?.entries[uid] ?? { uid },
+      entryDom: cache?.[name]?.dom.entry[uid]?.root ?? new Element(),
       isTokenCurrent: () => true,
     }),
     edit: (target, type = 'input') => dom.editor.dispatchEvent({ type, target }),
@@ -126,6 +135,123 @@ const createEditor = async ({ fields = {}, controls = [], onCloseMenus = () => {
     },
   };
 };
+
+const createMountedEditor = async (options = {}) => {
+  const cache = {
+    Library: {
+      entries: { 0: { uid: 0, comment: 'Title' }, 1: { uid: 1, key: ['first'] } },
+      metadata: { folder: 'Stories' },
+      extras: { other: { version: 1 } },
+      rowRender: { revision: 0 },
+      dom: { entry: { 0: { root: Object.assign(new Element(), { isConnected: true }) } } },
+    },
+  };
+  const editor = await createEditor({ mobile: false, cache, ...options });
+  await editor.open('Library', 0);
+  return editor;
+};
+
+async function observeReopen(editor) {
+  let notify;
+  const context = createContext({
+    console, document: { querySelector: () => null },
+    MutationObserver: class {
+      constructor(callback) { notify = callback; }
+      observe() {}
+      disconnect() {}
+    },
+  });
+  const module = new SourceTextModule(
+    await readFile(new URL('../src/drawer.interactions.js', import.meta.url), 'utf8'), { context },
+  );
+  const stubs = {
+    'context-menu.js': { closeContextMenu() {} },
+    'entry-navigation.js': { hasPendingEntryNavigation: editor.navigation.hasPendingEntryNavigation },
+    'st-host.js': { deleteWIOriginalDataValue() {} },
+    'utils.js': { maybeYieldToEventLoop() {} },
+  };
+  await module.link((path) => {
+    const values = stubs[path.split('/').at(-1)];
+    return new SyntheticModule(Object.keys(values), function () {
+      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
+    }, { context });
+  });
+  await module.evaluate();
+  const drawerContent = new Element();
+  drawerContent.classList.add('openDrawer');
+  const calls = [];
+  module.namespace.installDrawerObservers({
+    drawerContent, cache: editor.cache,
+    getCurrentEditor: () => editor.currentEditor,
+    getEditorPanelApi: () => editor.api,
+    getListPanelApi: () => ({ openEntry: (name, uid) => calls.push([name, uid]) }),
+    restoreSplitterForCurrentLayout: () => calls.push('splitter'),
+  });
+  return () => {
+    drawerContent.classList.add('closedDrawer');
+    notify();
+    drawerContent.classList.remove('closedDrawer');
+    notify();
+    notify();
+    return calls.splice(0);
+  };
+}
+
+test('drawer reuses the same clean editor but rebuilds after a sibling changes', async () => {
+  const editor = await createMountedEditor({ beforeBuild: (_, entry) => { entry.role = null; } });
+  const reopen = await observeReopen(editor);
+  assert.equal(editor.api.canReuseEditor('Library', '0'), true, 'initial host normalization is safe');
+  assert.equal(editor.api.canReuseEditor('Library', 1), false);
+  assert.equal(editor.api.canReuseEditor('Other', 0), false);
+  assert.deepEqual(reopen(), ['splitter']);
+  editor.cache.Library.entries[1].key.push('second');
+  assert.deepEqual(reopen(), ['splitter', ['Library', 0]], 'a save would otherwise overwrite the sibling');
+  delete editor.cache.Library.entries[0];
+  assert.deepEqual(reopen(), ['splitter']);
+  assert.equal(editor.currentEditor, null);
+  editor.api.cleanup();
+});
+
+test('drawer preserves dirty drafts and lets explicit navigation finish even if its source is stale', async () => {
+  const editor = await createMountedEditor();
+  const reopen = await observeReopen(editor);
+  const pending = editor.navigation.beginEntryNavigation();
+  assert.equal(editor.api.canReuseEditor('Library', 0), false);
+  editor.cache.Library.rowRender.revision++;
+  assert.deepEqual(reopen(), ['splitter']);
+  assert.equal(pending.isCurrent(), true);
+  pending.finish();
+  editor.edit();
+  assert.deepEqual(reopen(), ['splitter']);
+  assert.equal(editor.api.isDirty('Library', 0), true);
+  editor.api.cleanup();
+});
+
+test('editor reuse rejects changed data, ownership, layout and detached controls', async () => {
+  const changes = {
+    'replaced book': (editor, book) => { editor.cache.Library = { ...book }; },
+    'replaced entries': (_, book) => { book.entries = { ...book.entries }; },
+    revision: (_, book) => { book.rowRender.revision++; },
+    'changed entry': (_, book) => { book.entries[0].comment = 'External change'; },
+    'added sibling': (_, book) => { book.entries[2] = { uid: 2 }; },
+    metadata: (_, book) => { book.metadata.folder = 'New folder'; },
+    extras: (_, book) => { book.extras.other.version++; },
+    'replaced row': (_, book) => { book.dom.entry[0].root = { isConnected: true }; },
+    'removed row': (_, book) => { book.dom.entry[0].root.isConnected = false; },
+    'removed editor': (editor) => { editor.dom.editor.innerHTML = ''; },
+    'changed host model': (editor) => { editor.model.comment = 'Unacknowledged'; },
+    layout: (editor) => { editor.media.matches = true; },
+    draft: (editor) => editor.edit(),
+    cleanup: (editor) => editor.api.cleanup(),
+  };
+  for (const [reason, change] of Object.entries(changes)) {
+    const editor = await createMountedEditor();
+    assert.equal(editor.api.canReuseEditor('Library', 0), true);
+    change(editor, editor.cache.Library);
+    assert.equal(editor.api.canReuseEditor('Library', 0), false, reason);
+    editor.api.cleanup();
+  }
+});
 
 test('programmatic editor clearing closes only its owned dropdowns before detaching the tree', async () => {
   const events = [];

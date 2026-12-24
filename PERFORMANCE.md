@@ -1,5 +1,57 @@
 # Performance and responsiveness validation
 
+## Loading changes after ed3dc98
+
+The initial grouping setting now matches the first list request. During a full
+refresh, header creation records each book's state and the winning refresh
+checks which rows are needed after grouping and search settle. Individual
+clicks still update immediately. Expansion swaps in one populated list. Direct
+navigation sizes the editor before attaching that list, after the last batch
+of rows. Reopening a clean editor checks its mounted row, layout, revision and
+save payload. A dirty editor keeps its draft.
+
+Entry Manager keeps all rows and creates initially hidden cells on first use.
+For 4,000 entries with the default columns, this reduces the initial body from
+72,000 cells to 40,000. Revealing a column creates its missing cells in batches.
+The scroll observer starts with the stylesheet's default container. A resize
+observer verifies it after layout, including custom themes and rotation.
+
+The comparison alternated the original and modified code on an isolated
+SillyTavern 1.20.1 host. Each profile had one warmup per version and three
+measured trials per version. Values are medians in milliseconds. Chromium
+156.0.8078.4 ran headless at 1440 × 1000 and in mobile emulation at 390 × 844
+with a 2× CPU slowdown. Testing used synthetic entries.
+
+| Action | Desktop before | Desktop after | Mobile before | Mobile after |
+| --- | ---: | ---: | ---: | ---: |
+| Startup, 100 books of 40 entries | 405 | 409 | 739 | 568 |
+| Cached refresh, same books | 73 | 74 | 224 | 243 |
+| Expand a 4,000-entry book | 2,535 | 921 | 6,572 | 2,958 |
+| Jump to the last mounted entry | 538 | 466 | 425 | 395 |
+| Reopen a clean editor | 922 | 673 | 428 | 208 |
+| Open Entry Manager | 2,091 | 1,719 | 4,767 | 4,110 |
+| Focus the first order field | 146 | 126 | 372 | 361 |
+| Scroll to the last editable row | 553 | 477 | 742 | 725 |
+| Apply and save a bulk probability | 867 | 789 | 2,460 | 2,453 |
+
+Each startup completed one pass. A cached refresh of 100 books issued two
+collection checks, down from 103, and made no HTTP reads. Small timing
+differences varied across runs. Expansion and clean reopen had separate timing
+ranges between versions on both profiles. All measured bulk saves were
+verified by reading back the 4,000 entries from the server.
+
+A five-trial repeat of the 100-book mobile workload reversed the startup and
+cached refresh differences. Startup went from 590 to 647 ms and cached refresh
+from 203 to 171 ms. First opening the drawer went from 56 to 95 ms in the
+primary comparison and from 62 to 56 ms on repeat. These short timings are
+sensitive to host load.
+
+The first reveal of a hidden column costs more. Showing Sticky on all 4,000
+rows took a median 2,526 ms before and 4,012 ms after across three mobile
+observations per version. A single desktop check took 1,115 and 1,141 ms.
+The table retains a column's cells after the first reveal. Column visibility
+is saved, so a column left visible is built when the next table opens.
+
 ## October 15, 2026: selective upstream adoption
 
 This comparison uses the clean fork at `60f62f5` as its baseline and the final

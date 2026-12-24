@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { createBookLoader } from '../src/book-browser/book-list/book-list.loading.js';
+import { Element, makeBooksView } from './books-view-helper.mjs';
 
 const deferred = () => {
   let resolve, reject;
@@ -10,6 +11,84 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+async function loadBrowserModule(path, valuesByFile, globals = {}) {
+  const source = await readFile(new URL(path, import.meta.url), 'utf8');
+  const context = vm.createContext({
+    console, URL, document: { createElement: () => new Element() },
+    toastr: { error: assert.fail, warning: assert.fail }, ...globals,
+  });
+  const module = new vm.SourceTextModule(source, {
+    context,
+    // Skip the optional development CSS watcher.
+    initializeImportMeta(meta) { meta.url = 'http://localhost/reload/WorldInfoDrawer/index.js'; },
+  });
+  await module.link((specifier) => {
+    const values = valuesByFile[specifier.split('/').at(-1)];
+    assert.ok(values, specifier);
+    return new vm.SyntheticModule(Object.keys(values), function () {
+      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
+    }, { context });
+  });
+  await module.evaluate();
+  return module.namespace;
+}
+
+for (const initialGrouping of [true, false]) {
+  for (const templateFirst of [true, false]) {
+    test(`startup requests one load with grouping ${initialGrouping} and ${templateFirst ? 'settings' : 'books'} ready first`, async () => {
+      const template = deferred();
+      const startup = deferred();
+      let requests = 0;
+      const refreshList = () => { requests += 1; return startup.promise; };
+      const checkbox = new Element();
+      const panel = new Element();
+      panel.querySelector = (selector) => selector === '#stwid-feature-folder-grouping' ? checkbox : null;
+      const filteredFolder = new Element();
+      const listPanelApi = {
+        refreshList,
+        setFolderGroupingVisibility() { filteredFolder.hidden = true; },
+      };
+      const noop = () => {};
+      const settings = { featureFolderGrouping: initialGrouping, hiddenTabs: [], save: noop };
+      await loadBrowserModule('../index.js', {
+        'book-list.book-source-links.js': { initBookSourceLinks: noop },
+        'drawer.js': { initDrawer: () => ({ listPanelApi }) },
+        'book-browser.js': {
+          refreshList, waitForListRefreshIdle: noop, refreshSearchFilter: noop,
+          invalidateSearchFilter: noop, remapEntryUids: noop,
+        },
+        'book-list.world-entry.js': { entryState: {}, renderEntry: noop },
+        'wi-update-handler.js': { initWIUpdateHandler: noop, registerUiRefreshHooks: noop },
+        'settings.js': { Settings: { instance: settings } },
+        'host-compat.js': { initHostCompatibility: noop },
+      }, {
+        HTMLElement: Element, HTMLInputElement: Element,
+        SillyTavern: { getContext: () => ({ renderExtensionTemplateAsync: () => template.promise }) },
+        document: {
+          body: new Element(),
+          querySelector: () => new Element(),
+          createElement: () => panel,
+          querySelectorAll: (selector) => selector === '.stwid--folder' ? [filteredFolder] : [],
+        },
+      });
+      assert.equal(requests, 1);
+      (templateFirst ? template : startup).resolve('');
+      await turn();
+      assert.equal(requests, 1);
+      (templateFirst ? startup : template).resolve('');
+      await turn();
+      assert.equal(requests, 1);
+      assert.equal(filteredFolder.hidden, true, 'applying settings preserves the list visibility filter');
+      assert.equal(checkbox.checked, initialGrouping);
+      checkbox.checked = !initialGrouping;
+      checkbox.listeners.get('change')();
+      assert.equal(requests, 2, 'a real grouping change still refreshes the list');
+      checkbox.listeners.get('change')();
+      assert.equal(requests, 2, 'applying the same value again is a no-op');
+    });
+  }
+}
 
 test('book reads share a four-request limit and return original order', async () => {
   const names = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -114,114 +193,8 @@ test('invalid book payloads are skipped, and disposing settles queued reads', as
   await first;
 });
 
-// A minimal DOM exercises actual book assembly, cache ownership, and commit
-// order without loading SillyTavern or a browser-specific testing dependency.
-class Element {
-  children = [];
-  parentElement = null;
-  dataset = {};
-  classes = new Set();
-  classList = {
-    add: (...names) => names.forEach((name) => this.classes.add(name)),
-    remove: (...names) => names.forEach((name) => this.classes.delete(name)),
-    contains: (name) => this.classes.has(name),
-    toggle: (name, value = !this.classes.has(name)) => value ? this.classes.add(name) : this.classes.delete(name),
-  };
-  get isConnected() { return this.connected || Boolean(this.parentElement?.isConnected); }
-  set innerHTML(value) {
-    assert.equal(value, '');
-    for (const child of this.children) child.parentElement = null;
-    this.children = [];
-  }
-  append(...children) {
-    for (const child of children) {
-      child.remove();
-      child.parentElement = this;
-      this.children.push(child);
-    }
-  }
-  remove() {
-    if (this.parentElement) {
-      const children = this.parentElement.children;
-      children.splice(children.indexOf(this), 1);
-      this.parentElement = null;
-    }
-  }
-  addEventListener() {}
-  removeEventListener() {}
-  setAttribute() {}
-}
-
-const booksSource = await readFile(new URL('../src/book-browser/book-list/book-list.books-view.js', import.meta.url), 'utf8');
-const makeBooksView = async ({ load = () => ({}), checkpoint = () => null } = {}) => {
-  const context = vm.createContext({ console, structuredClone, document: { createElement: () => new Element() } });
-  const module = new vm.SourceTextModule(booksSource, { context });
-  const stubs = {
-    '../../shared/sort-helpers.js': { cloneMetadata: (metadata) => structuredClone(metadata ?? {}) },
-    '../../shared/utils.js': { createWorkBudget: () => checkpoint },
-    './book-list.loading.js': { createBookLoader },
-  };
-  await module.link((specifier) => {
-    const values = stubs[specifier];
-    return new vm.SyntheticModule(Object.keys(values), function () {
-      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
-    }, { context });
-  });
-  await module.evaluate();
-  const root = new Element();
-  root.connected = true;
-  let aggregateUpdates = 0;
-  const collapsed = new Map();
-  const runtime = {
-    Settings: { instance: { featureFolderGrouping: false } },
-    cache: {},
-    dom: { books: root },
-    selected_world_info: [],
-    world_names: ['Z', 'A'],
-    loadWorldInfo: load,
-    getSortFromMetadata: () => null,
-    sortEntries: (entries) => entries,
-    safeToSorted: (values, compare) => [...values].sort(compare),
-    renderEntry(entry, name, before, options = {}) {
-      const world = options.world ?? runtime.cache[name];
-      const row = new Element();
-      row.dataset.uid = String(entry.uid);
-      world.dom.entry[entry.uid] = { root: row };
-      world.dom.entryList.append(row);
-    },
-  };
-  const listState = {
-    getCollapseState: (name) => collapsed.get(name),
-    pruneCollapseStatesStaleBooks() {},
-    pruneFolderCollapseStatesStaleFolders: () => 0,
-  };
-  const slice = module.namespace.createBooksViewSlice({
-    runtime,
-    listPanelState: listState,
-    coreUiSelectors: {},
-    foldersViewSlice: { resetFolderDoms() {}, updateCollapseAllFoldersToggle() {} },
-    selectionDnDSlice: () => null,
-    bookMenuSlice: () => null,
-    getFolderFromMetadata: () => null,
-    getFolderRegistry: () => [],
-    registerFolderName() {},
-    getBookSortChoice: () => ({}),
-    setCacheMetadata(name, metadata) { runtime.cache[name].metadata = metadata ?? {}; },
-    updateBookSourceLinks() {},
-    updateCollapseAllToggle: () => { aggregateUpdates += 1; },
-    persistFolderCollapseStates() {},
-    setBookCollapsed(name, value, { updateToggle }) {
-      assert.ok(runtime.cache[name].dom.root.isConnected, 'collapse state applies only to committed rows');
-      runtime.cache[name].dom.entryList.classList.toggle('stwid--state-collapsed', value);
-      collapsed.set(name, value);
-      if (updateToggle) aggregateUpdates += 1;
-    },
-  });
-  return { slice, runtime, collapsed, listState, getAggregateUpdates: () => aggregateUpdates };
-};
-
-test('full list renders in sorted order, retains expansion, and batches collapse summary', async () => {
-  const { slice, runtime, collapsed, getAggregateUpdates } = await makeBooksView({
+test('full list restores expansion in sorted order without per-header summary or demand scans', async () => {
+  const { slice, runtime, collapsed, getAggregateUpdates, getDemandRequests } = await makeBooksView({
     load: () => ({ entries: { 0: { uid: 0, key: [] } } }),
   });
   collapsed.set('A', false);
@@ -230,6 +203,9 @@ test('full list renders in sorted order, retains expansion, and batches collapse
   assert.equal(runtime.cache.A.dom.entryList.classList.contains('stwid--state-collapsed'), false);
   assert.equal(runtime.cache.Z.dom.entryList.classList.contains('stwid--state-collapsed'), true);
   assert.equal(getAggregateUpdates(), 1);
+  assert.equal(getDemandRequests(), 0);
+  await slice.renderBook('B', null, { entries: {} });
+  assert.equal(getDemandRequests(), 1, 'a single render still requests an immediate scan');
 });
 
 test('teardown while host reads are pending cannot populate cache or DOM', async () => {
@@ -322,15 +298,17 @@ test('an expansion superseded during a yield cannot publish stale rows into a re
   assert.equal(original.isConnected, false);
 });
 
-test('refresh worker coalesces startup calls and replaces obsolete work with one current pass', async () => {
-  const source = await readFile(new URL('../src/book-browser/book-browser.js', import.meta.url), 'utf8');
-  const listPanelState = {};
+async function makeBrowser() {
+  const collapsed = new Map();
+  const listPanelState = {
+    setCollapseState: (name, value) => collapsed.set(name, value),
+    getCollapseState: (name) => collapsed.get(name),
+  };
   const loads = [];
+  const demandAtSearch = [];
   let searches = 0;
   const noop = () => {};
-  const context = vm.createContext({ console, document: { createElement: () => new Element() }, toastr: { error: assert.fail } });
-  const module = new vm.SourceTextModule(source, { context });
-  const valuesByFile = {
+  const { initBookBrowser } = await loadBrowserModule('../src/book-browser/book-browser.js', {
     'context-menu.js': { closeContextMenu: noop },
     'sort-helpers.js': { cloneMetadata: structuredClone },
     'entry-navigation.js': { beginEntryNavigation: () => ({ isCurrent: () => true }) },
@@ -349,21 +327,22 @@ test('refresh worker coalesces startup calls and replaces obsolete work with one
     },
     'book-browser.core-bridge.js': { CORE_UI_ACTION_SELECTORS: {}, clickCoreUiAction: noop, setSelectedBookInCoreUi: noop },
     'browser-tabs.js': {
-      createFilterBarSlice: () => ({
+      createFilterBarSlice: ({ updateFolderActiveToggles }) => ({
         setupFilter: noop,
         cleanup: noop,
         invalidateSearchFilter: noop,
-        refreshSearchFilter: async () => { searches += 1; },
+        refreshSearchFilter: async () => { updateFolderActiveToggles(); searches += 1; },
       }),
     },
     'browser-tabs.visibility-tab.js': { BOOK_VISIBILITY_MODES: {} },
     'book-list.selection-dnd.js': { createSelectionDnDSlice: () => ({ getSelectionState: noop }) },
     'book-list.book-menu.js': { createBookMenuSlice: () => ({}) },
-    'book-folders.folders-view.js': { createFoldersViewSlice: () => ({ resetFolderDoms: noop }) },
+    'book-folders.folders-view.js': { createFoldersViewSlice: () => ({ resetFolderDoms: noop, updateFolderActiveToggles: noop }) },
     'book-list.books-view.js': {
       createBooksViewSlice: () => ({
         invalidate: noop,
         cleanup: noop,
+        updateEntryDemand: async () => { demandAtSearch.push(searches); },
         loadList: ({ isCurrent }) => {
           const pending = deferred();
           loads.push({ pending, isCurrent });
@@ -371,18 +350,15 @@ test('refresh worker coalesces startup calls and replaces obsolete work with one
         },
       }),
     },
-  };
-  await module.link((specifier) => {
-    const values = valuesByFile[specifier.split('/').at(-1)];
-    assert.ok(values, specifier);
-    return new vm.SyntheticModule(Object.keys(values), function () {
-      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
-    }, { context });
   });
-  await module.evaluate();
-  const api = module.namespace.initBookBrowser({
-    list: new Element(), cache: {}, dom: { drawer: { body: new Element() } },
-  });
+  const dom = { drawer: { body: new Element() } };
+  const cache = {};
+  const api = initBookBrowser({ list: new Element(), cache, dom });
+  return { api, loads, demandAtSearch, dom, cache };
+}
+
+test('refresh worker coalesces startup calls and replaces obsolete work with one current pass', async () => {
+  const { api, loads, demandAtSearch } = await makeBrowser();
   const first = api.refreshList();
   const second = api.refreshList();
   await turn();
@@ -393,11 +369,47 @@ test('refresh worker coalesces startup calls and replaces obsolete work with one
   await turn();
   assert.equal(loads.length, 2);
   assert.equal(loads[1].isCurrent(), true);
+  api.updateFolderActiveToggles();
+  assert.deepEqual(demandAtSearch, [], 'no demand scan while filters are pending');
   loads[1].pending.resolve(true);
   await Promise.all([first, second, third]);
-  assert.equal(searches, 1);
+  assert.deepEqual(demandAtSearch, [1], 'exactly one scan after the current search finishes');
+  api.updateFolderActiveToggles();
+  assert.deepEqual(demandAtSearch, [1, 1], 'later visibility changes still take effect immediately');
   const scheduled = api.refreshList();
   api.destroyListPanel();
   await scheduled;
   assert.equal(loads.length, 2, 'teardown cancels a refresh that has not started');
+});
+
+test('bulk toggles scan once per completed pass and a superseded pass cannot scan', async () => {
+  const { api, cache, dom, demandAtSearch } = await makeBrowser();
+  for (const name of ['A', 'B', 'C']) {
+    const entryList = new Element();
+    const collapseToggle = new Element();
+    entryList.connected = collapseToggle.connected = true;
+    entryList.classList.add('stwid--state-collapsed');
+    cache[name] = { dom: { entryList, collapseToggle } };
+  }
+  const pause = deferred();
+  let checkpoints = 0;
+  const { createLorebooksTabContent } = await loadBrowserModule(
+    '../src/book-browser/browser-tabs/browser-tabs.lorebooks-tab.js',
+    { 'utils.js': { createWorkBudget: () => () => ++checkpoints === 1 ? pause.promise : null } },
+    { document: { createElement: () => new Element(), querySelector: () => ({ cloneNode: () => new Element() }) } },
+  );
+  createLorebooksTabContent({ dom, cache, getListPanelApi: () => api });
+  const interrupted = dom.collapseAllToggle.click();
+  assert.equal(api.hasExpandedBooks(), true);
+  assert.equal(demandAtSearch.length, 0);
+  await dom.collapseAllToggle.click();
+  pause.resolve();
+  await interrupted;
+  assert.equal(api.hasExpandedBooks(), false);
+  assert.equal(demandAtSearch.length, 1);
+  await dom.collapseAllToggle.click();
+  assert.ok(Object.values(cache).every(({ dom }) => !dom.entryList.classList.contains('stwid--state-collapsed')));
+  assert.equal(demandAtSearch.length, 2);
+  api.setBookCollapsed('A', true);
+  assert.equal(demandAtSearch.length, 3, 'individual toggle updates demand immediately');
 });

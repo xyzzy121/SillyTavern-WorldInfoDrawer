@@ -271,6 +271,9 @@ const buildEntryEditDom = async ({
   const payload = buildSavePayload(name);
   const payloadEntry = payload?.entries?.[entry.uid];
   if (!payloadEntry) return null;
+  // SillyTavern normalizes some fields while creating the controls. Keep the
+  // original value for this one entry, alongside the payload its handlers use.
+  const originalEntry = JSON.stringify(payloadEntry);
   const entryEditorDom = (await getWorldEntry(name, payload, payloadEntry))[0];
   const drawerToggle = entryEditorDom?.querySelector?.('.inline-drawer');
   if (drawerToggle) {
@@ -278,7 +281,7 @@ const buildEntryEditDom = async ({
   }
   if (!isTokenCurrent()) return null;
   applyEntryToggleA11y(entryEditorDom?.querySelector?.('[name="entryKillSwitch"]'));
-  return { entryEditorDom, payloadEntry };
+  return { entryEditorDom, payloadEntry, payload, originalEntry };
 };
 
 const renderEntryEditorDom = ({
@@ -487,6 +490,7 @@ const createEditorClearer = ({ dom, resetEditorOwnership }) => {
 
 export const initEditorPanel = ({
   dom,
+  cache,
   activationBlock,
   activationBlockParent,
   renderTemplateAsync,
@@ -507,7 +511,17 @@ export const initEditorPanel = ({
     getCurrentEditorKey,
   } = createDirtyTracker({ dom });
 
+  let currentEntryEditorDom = null;
+  let currentEditorSource = null;
+  let reopenCurrentEditor = null;
+  const forgetMountedEditor = () => {
+    currentEntryEditorDom = null;
+    currentEditorSource = null;
+    reopenCurrentEditor = null;
+  };
+
   const resetEditorOwnership = () => {
+    forgetMountedEditor();
     resetEditorOwnershipState({
       setCurrentEditor,
       setCurrentEditorKey,
@@ -524,9 +538,32 @@ export const initEditorPanel = ({
   // once at open time, so without this the editor keeps a stale layout when the viewport
   // crosses the 1000px breakpoint (e.g. window resize, phone rotation, split-screen).
   const editorLayoutMedia = window.matchMedia?.(MOBILE_EDITOR_MEDIA_QUERY);
-  let currentEntryEditorDom = null;
-  let reopenCurrentEditor = null;
   let openEditorIsMobileLayout = false;
+
+  const canReuseEditor = (name, uid) => {
+    const key = getCurrentEditorKey();
+    const source = currentEditorSource;
+    const book = cache?.[name];
+    if (!source || !book || !hasValidEditorKey(name, uid) || getIsEditorDirty() || hasPendingEntryNavigation()) return false;
+    if (key?.name !== name || String(key.uid) !== String(uid)) return false;
+    if (!document.contains(currentEntryEditorDom) || !dom.editor.contains(currentEntryEditorDom)
+      || (editorLayoutMedia?.matches ?? false) !== openEditorIsMobileLayout) return false;
+    if (book !== source.book || book.entries !== source.entries || book.rowRender?.revision !== source.revision
+      || !source.row.isConnected || book.dom?.entry?.[uid]?.root !== source.row) return false;
+
+    // Saving the editor writes the entire host payload. A sibling can change
+    // in place before its save event replaces the cache and bumps the revision.
+    const { entries, metadata, ...extras } = source.payload;
+    if (JSON.stringify(book.entries[uid]) !== source.originalEntry
+      || JSON.stringify(entries[uid]) !== source.mountedEntry
+      || !sameEntryValue(book.metadata, metadata) || !sameEntryValue(book.extras, extras)) return false;
+    const uids = Object.keys(book.entries);
+    if (uids.length !== Object.keys(entries).length) return false;
+    for (const id of uids) {
+      if (id !== String(uid) && !sameEntryValue(book.entries[id], entries[id])) return false;
+    }
+    return true;
+  };
 
   const handleEditorLayoutBreakpointChange = () => {
     if (!currentEntryEditorDom || !document.contains(currentEntryEditorDom)) return;
@@ -613,6 +650,9 @@ export const initEditorPanel = ({
     preserveEntryNavigation(closeCompetingPanels);
     const header = await fetchEntryHeaderElement(renderTemplateAsync, isCurrent);
     if (!isCurrent()) return false;
+    const book = cache?.[name];
+    const entries = book?.entries;
+    const revision = book?.rowRender?.revision;
     const editor = await buildEntryEditDom({
       buildSavePayload,
       getWorldEntry,
@@ -645,6 +685,10 @@ export const initEditorPanel = ({
     // leaving its DOM mounted. Layout reopening gets a fresh token only after
     // explicit navigation settles, and only while this editor still owns the panel.
     currentEntryEditorDom = entryEditorDom;
+    currentEditorSource = {
+      book, entries, revision, row: entryRowDom, payload: editor.payload,
+      originalEntry: editor.originalEntry, mountedEntry: JSON.stringify(payloadEntry),
+    };
     reopenCurrentEditor = () => {
       if (hasPendingEntryNavigation() || currentEntryEditorDom !== entryEditorDom || !document.contains(entryEditorDom)) return;
       return openEntryEditor({ entry, entryDom: entryRowDom, name, isTokenCurrent: () => currentEntryEditorDom === entryEditorDom });
@@ -685,6 +729,7 @@ export const initEditorPanel = ({
 
   const cleanupEditorPanel = () => {
     cancelEntryNavigation();
+    forgetMountedEditor();
     cleanup();
     setMountedEditor(null, null);
     editorLayoutMedia?.removeEventListener?.('change', handleEditorLayoutBreakpointChange);
@@ -699,6 +744,7 @@ export const initEditorPanel = ({
     toggleActivationSettings,
     resetEditorState,
     openEntryEditor,
+    canReuseEditor,
     isDirty,
     markClean,
     markCleanIfSaved,

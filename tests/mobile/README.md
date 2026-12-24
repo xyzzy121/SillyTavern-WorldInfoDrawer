@@ -27,11 +27,12 @@ then the additional performance regressions at 390 × 844:
 
 ```powershell
 npm test -- drawer.spec.mjs entry-manager.spec.mjs bulk-picker.spec.mjs
-npm test -- performance-regressions.spec.mjs --project=chromium-390x844 --project=webkit-390x844
+npm test -- performance-regressions.spec.mjs loading-improvements.spec.mjs --project=chromium-390x844 --project=webkit-390x844
 ```
 
-Together these commands run 106 cases. For a focused check of deferred controls
-and keyboard interaction:
+Together these commands run 110 cases. The loading tests cover repeated book
+expansion, Shift-selection, and edits to initially hidden columns before and
+after resizing. To check just deferred controls and keyboard interaction, run
 
 ```powershell
 npm test -- performance-regressions.spec.mjs --project=chromium-390x844 --project=webkit-390x844 --grep 'manager first interaction'

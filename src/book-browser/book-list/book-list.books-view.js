@@ -55,7 +55,7 @@ const createBooksViewSlice = ({
     world.dom.entryList.removeAttribute?.('aria-busy');
     runtime.releaseSearchRows?.(world);
   };
-  const ensureBookRows = (name, { force = false } = {}) => {
+  const ensureBookRows = (name, { force = false, priorityUid, onPriorityRow } = {}) => {
     const world = runtime.cache[name];
     if (!world || disposed) return Promise.resolve(false);
     const rows = world.rowRender;
@@ -68,17 +68,18 @@ const createBooksViewSlice = ({
     const generation = ++rows.generation;
     const listGeneration = renderGeneration;
     const entries = world.entries;
+    const entryList = world.dom.entryList;
     const revision = rows.revision;
     const isCurrent = () => !disposed && listGeneration === renderGeneration &&
-      runtime.cache[name] === world && world.entries === entries && rows.revision === revision && rows.generation === generation &&
-      (force || needsRows(name, world));
+      runtime.cache[name] === world && world.entries === entries && world.dom.entryList === entryList &&
+      rows.revision === revision && rows.generation === generation && (force || needsRows(name, world));
     rows.status = 'rendering';
-    world.dom.entryList.setAttribute('aria-busy', 'true');
+    entryList.setAttribute('aria-busy', 'true');
     const loading = document.createElement('div');
     loading.classList.add('stwid--entry-loading');
     loading.textContent = 'Loading entries…';
     loading.setAttribute('role', 'status');
-    world.dom.entryList.append(loading);
+    entryList.append(loading);
     const task = async () => {
       const staging = { ...world, dom: { ...world.dom, entry: {}, entryList: document.createElement('div') } };
       const { sort, direction } = getBookSortChoice(name);
@@ -90,19 +91,40 @@ const createBooksViewSlice = ({
         const pause = checkpoint();
         if (pause) await pause;
       }
-      if (!isCurrent()) return false;
+      if (!isCurrent() || entryList.parentElement !== world.dom.root) return false;
+      // Size the editor before attaching thousands of rows. Finish every
+      // yielding batch first so editing and publishing share one UI task.
+      if (onPriorityRow && staging.dom.entry[priorityUid]) {
+        await onPriorityRow(staging.dom.entry[priorityUid].root, isCurrent);
+        if (!isCurrent() || entryList.parentElement !== world.dom.root) return false;
+      }
+      // Sort controls remain available while a detached list is being built.
+      const latest = getBookSortChoice(name);
+      if (latest.sort !== sort || latest.direction !== direction) {
+        for (const entry of runtime.sortEntries(Object.values(entries), latest.sort, latest.direction)) {
+          staging.dom.entryList.append(staging.dom.entry[entry.uid].root);
+        }
+      }
       const query = (listPanelState.searchInput?.value ?? '').toLowerCase();
       const filterEntries = Boolean(listPanelState.searchEntriesInput?.checked) &&
         query.length >= 2 && !name.toLowerCase().includes(query);
-      for (const entry of sorted) {
-        const match = !filterEntries || `${entry.comment ?? ''}\n${(entry.key ?? []).join(', ')}`.toLowerCase().includes(query);
-        staging.dom.entry[entry.uid]?.root?.classList.toggle('stwid--filter-query', !match);
+      if (filterEntries) {
+        for (const entry of sorted) {
+          const match = `${entry.comment ?? ''}\n${(entry.key ?? []).join(', ')}`.toLowerCase().includes(query);
+          if (!match) staging.dom.entry[entry.uid]?.root?.classList.add('stwid--filter-query');
+        }
       }
-      world.dom.entryList.innerHTML = '';
-      world.dom.entryList.append(...Array.from(staging.dom.entryList.children));
+      // The host keyboard observer scans each added node. Publish one populated
+      // list, keeping the direct children used by sorting and range selection.
+      // A pinned book may have been collapsed during a yield.
+      for (const attribute of entryList.attributes) {
+        if (attribute.name !== 'aria-busy') staging.dom.entryList.setAttribute(attribute.name, attribute.value);
+      }
+      entryList.replaceWith(staging.dom.entryList);
+      world.dom.entryList = staging.dom.entryList;
       world.dom.entry = staging.dom.entry;
-      staging.dom.entryList = world.dom.entryList;
-      runtime.registerSearchRows?.(world);
+      if (filterEntries) runtime.registerSearchRows?.(world);
+      else runtime.releaseSearchRows?.(world);
       rows.status = 'mounted';
       return true;
     };
@@ -110,7 +132,7 @@ const createBooksViewSlice = ({
       if (rows.generation !== generation) return;
       rows.promise = null;
       loading.remove();
-      world.dom.entryList.removeAttribute?.('aria-busy');
+      entryList.removeAttribute('aria-busy');
       if (rows.status === 'rendering') rows.status = 'unmounted';
     });
     return rows.promise;
@@ -233,7 +255,7 @@ const createBooksViewSlice = ({
     toastr.error('Failed to create new entry. Please try again.');
   };
 
-  const buildBookHeader = (bookName, worldState, entryList) => {
+  const buildBookHeader = (bookName, worldState) => {
     const head = document.createElement('div');
     head.classList.add('stwid--head');
 
@@ -262,7 +284,7 @@ const createBooksViewSlice = ({
       void runtime.updateEntryDemand?.();
     });
     title.addEventListener('click', () => {
-      toggleBookCollapsedState(bookName, entryList);
+      toggleBookCollapsedState(bookName, worldState.dom.entryList);
     });
     head.append(title);
 
@@ -360,7 +382,7 @@ const createBooksViewSlice = ({
     collapseToggle.title = BOOK_COLLAPSE_TOOLTIP;
     collapseToggle.setAttribute('aria-label', 'Collapse or expand this book');
     collapseToggle.addEventListener('click', () => {
-      toggleBookCollapsedState(bookName, entryList);
+      toggleBookCollapsedState(bookName, worldState.dom.entryList);
     });
     actions.append(collapseToggle);
 
@@ -414,6 +436,7 @@ const createBooksViewSlice = ({
       await renderBook(book.name, null, book.data, getParentElement(), {
         isCurrent,
         updateToggle: false,
+        updateDemand: false,
       });
       const pause = checkpoint();
       if (pause) await pause;
@@ -467,7 +490,7 @@ const createBooksViewSlice = ({
     entryList.classList.add('stwid--entry-list');
     entryList.classList.add('stwid--state-collapsed');
 
-    const head = buildBookHeader(name, world, entryList);
+    const head = buildBookHeader(name, world);
     book.append(head);
 
     const initialCollapsed =
@@ -484,7 +507,10 @@ const createBooksViewSlice = ({
     pendingReplacementRoots.delete(world);
     // Applying after attachment also restores expanded state: the shared
     // setter deliberately ignores detached DOM left by superseded renders.
-    setBookCollapsed(name, initialCollapsed, { updateToggle: options.updateToggle !== false });
+    setBookCollapsed(name, initialCollapsed, {
+      updateToggle: options.updateToggle !== false,
+      updateDemand: options.updateDemand !== false,
+    });
 
     return book;
   };

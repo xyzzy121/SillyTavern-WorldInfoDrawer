@@ -127,22 +127,23 @@ const applyCollapseState = (name) => {
   }
 };
 
-const setBookCollapsed = (name, isCollapsed, { updateToggle = true } = {}) => {
+const setBookCollapsed = (name, isCollapsed, { updateToggle = true, updateDemand = true } = {}) => {
   listPanelState.setCollapseState(name, isCollapsed);
   applyCollapseState(name);
   if (updateToggle) updateCollapseAllToggle();
-  void booksViewSlice?.updateEntryDemand?.().catch(reportRowRenderError);
+  if (updateDemand) void updateEntryDemand().catch(reportRowRenderError);
 };
 
 const reportRowRenderError = (error) => console.warn('[STWID] Failed to render book entries.', error);
 const updateEntryDemand = () => booksViewSlice?.updateEntryDemand?.() ?? Promise.resolve();
-const ensureEntryVisible = async (name, uid) => {
+const ensureEntryVisible = async (name, uid, onPriorityRow) => {
   if (uid === null || uid === undefined || !state.cache[name]?.entries?.[uid]) return null;
   const folderName = getFolderFromMetadata(state.cache[name].metadata);
   if (folderName) setFolderCollapsedAndPersist(folderName, false, { transientExpand: true });
-  setBookCollapsed(name, false);
+  setBookCollapsed(name, false, { updateDemand: false });
   // Force permits navigation to an entry excluded by the current search.
-  if (!await booksViewSlice?.ensureBookRows(name, { force: true })) return null;
+  const ready = await booksViewSlice?.ensureBookRows(name, { force: true, priorityUid: uid, onPriorityRow });
+  if (!ready) return null;
   return state.cache[name]?.dom?.entry?.[uid]?.root ?? null;
 };
 const openEntry = async (name, uid) => {
@@ -150,9 +151,27 @@ const openEntry = async (name, uid) => {
   const navigation = beginEntryNavigation();
   state.navigationBooks.set(name, navigation);
   try {
-    const row = await ensureEntryVisible(name, uid);
-    if (!row || !navigation.isCurrent() || state.isDirtyCheck?.()) return false;
+    const book = state.cache[name];
+    const entries = book?.entries;
+    let openedEarly;
+    let row = await ensureEntryVisible(name, uid, async (target, isCurrent) => {
+      // Keep both guards through asynchronous template and editor creation.
+      const valid = () => navigation.isCurrent() && isCurrent();
+      if (!valid() || state.isDirtyCheck?.()) return;
+      openedEarly = await target.stwidOpenEntry({ ...navigation, isCurrent: valid }) !== false;
+    });
+    // A queued World Info save may replace the entry map and invalidate the
+    // detached rows during editor construction. Join the replacement build
+    // once, without taking ownership from a newer navigation or a new book.
+    if (!row && navigation.isCurrent() && book && state.cache[name] === book &&
+        book.entries !== entries && book.entries?.[uid] && !state.isDirtyCheck?.()) {
+      openedEarly = undefined;
+      row = await ensureEntryVisible(name, uid);
+    }
+    if (!row || !navigation.isCurrent() || openedEarly === false) return false;
+    if (state.isDirtyCheck?.()) return openedEarly === true;
     row.scrollIntoView?.({ block: 'center', inline: 'center' });
+    if (openedEarly) return true;
     if (row.stwidOpenEntry) return await row.stwidOpenEntry(navigation) !== false && navigation.isCurrent();
     row.click();
     return navigation.isCurrent();
@@ -572,6 +591,9 @@ const runRefreshWorker = async () => {
         if (isCurrent()) await refreshSearchFilter();
         if (isCurrent()) {
           refreshCompletedToken = token;
+          // Both visibility and search update folder controls. Start loading
+          // restored rows only after both filters have settled for this pass.
+          void updateEntryDemand().catch(reportRowRenderError);
         }
       }
     } catch (error) {
@@ -659,7 +681,7 @@ const isBookDomFilteredOut = (bookRoot) =>
 
 const updateFolderActiveToggles = () => {
   foldersViewSlice?.updateFolderActiveToggles({ isBookDomFilteredOut });
-  void updateEntryDemand().catch(reportRowRenderError);
+  if (!refreshWorkerPromise) void updateEntryDemand().catch(reportRowRenderError);
 };
 
 const setupBooks = (list) => {

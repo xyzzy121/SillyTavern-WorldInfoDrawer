@@ -1,4 +1,5 @@
 import { closeContextMenu } from './shared/context-menu.js';
+import { hasPendingEntryNavigation } from './shared/entry-navigation.js';
 // Global drawer interaction wiring: keyboard shortcuts (bulk delete) and the
 // MutationObservers that keep the drawer/select DOM in sync with WI changes.
 // Extracted from drawer.js, which now stays focused on bootstrap + DOM map.
@@ -180,7 +181,7 @@ export const installDrawerObservers = ({
 
   // Watching `class` means every class mutation on the drawer wakes this
   // observer, not just an open/close. Acting only on the closed -> open edge
-  // keeps the auto-restore click to one per reopen, as it was when only the
+  // keeps the restore check to one per reopen, as it was when only the
   // inline style was watched.
   let drawerWasOpen = isDrawerOpen(drawerContent);
 
@@ -194,15 +195,23 @@ export const installDrawerObservers = ({
     restoreSplitterForCurrentLayout();
 
     const currentEditor = getCurrentEditor();
-    if (!currentEditor) return;
+    if (!currentEditor || hasPendingEntryNavigation()) return;
 
-    const isDirty = Boolean(getEditorPanelApi()?.isDirty?.(currentEditor.name, currentEditor.uid));
+    const editorPanelApi = getEditorPanelApi();
+    const isDirty = Boolean(editorPanelApi?.isDirty?.(currentEditor.name, currentEditor.uid));
     if (isDirty) {
       console.debug('[STWID] Drawer reopen: editor is dirty; skipping auto-restore click.');
       return;
     }
 
-    void getListPanelApi?.()?.openEntry?.(currentEditor.name, currentEditor.uid);
+    const { name, uid } = currentEditor;
+    if (!cache[name]?.entries?.[uid]) {
+      editorPanelApi?.clearEditor?.();
+      return;
+    }
+    if (!editorPanelApi?.canReuseEditor?.(name, uid)) {
+      void getListPanelApi?.()?.openEntry?.(name, uid);
+    }
   });
   moDrawer.observe(drawerContent, { attributes: true, attributeFilter: DRAWER_STATE_ATTRIBUTES });
 

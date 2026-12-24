@@ -70,7 +70,7 @@ export function buildEntryManagerRow(options) {
     cells.set(col, cell);
     return cell;
   };
-  for (const col of ENTRY_MANAGER_CELL_ORDER) {
+  const createCell = (col) => {
     let cell;
     if (STATIC_COLUMNS.has(col)) {
       cell = buildEntryManagerCell(col, rowOptions);
@@ -86,11 +86,31 @@ export function buildEntryManagerRow(options) {
       writePlaceholder(col, cell);
     }
     cells.set(col, cell);
-    tr.append(cell);
+    return cell;
+  };
+  // Omit initially hidden columns entirely. Keep cells once revealed so that
+  // hiding a column again never discards focus, drafts, or a registered control.
+  for (const col of ENTRY_MANAGER_CELL_ORDER) {
+    if (visible(col)) tr.append(createCell(col));
   }
+  tr.stwidSyncColumns = () => {
+    let next = null;
+    for (let i = ENTRY_MANAGER_CELL_ORDER.length - 1; i >= 0; --i) {
+      const col = ENTRY_MANAGER_CELL_ORDER[i];
+      let cell = cells.get(col);
+      if (!cell) {
+        if (!visible(col)) continue;
+        cell = createCell(col);
+        tr.insertBefore(cell, next);
+      } else if (cell.hasAttribute('data-stwid-pending')) {
+        writePlaceholder(col, cell);
+      }
+      next = cell;
+    }
+  };
   tr.stwidHydrateCell = hydrateCell;
   tr.stwidHydrate = () => {
-    for (const col of ENTRY_MANAGER_CELL_ORDER) hydrateCell(col);
+    for (const col of cells.keys()) hydrateCell(col);
     tr.dataset.stwidHydrated = 'true';
   };
   tr.stwidRefreshPending = () => {

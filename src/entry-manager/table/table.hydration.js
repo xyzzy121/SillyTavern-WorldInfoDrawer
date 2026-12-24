@@ -124,56 +124,74 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
   };
   for (const type of ['pointerdown', 'click', 'focusin', 'keydown']) tbody.addEventListener(type, activate, true);
 
-  const connectObserver = () => {
-      if (!current()) return;
-      const root = findVerticalScrollRoot(startElement);
-      if (root === scrollRoot) return;
-      scrollRoot?.removeEventListener('scroll', onScroll);
-      window.clearTimeout(scrollIdleTimer);
-      scrollIdleTimer = undefined;
-      scrolling = false;
-      scrollRoot = root;
-      scrollRoot.addEventListener('scroll', onScroll, { passive: true });
-      observer?.disconnect();
-      nearViewport.clear();
-      pending.clear();
-      const connection = ++observerRevision;
-      observer = new IntersectionObserver((records) => {
-        if (!current() || connection !== observerRevision) return;
-        for (const { target, isIntersecting } of records) {
-          if (isIntersecting) {
-            nearViewport.add(target);
-            pending.add(target);
-          } else {
-            nearViewport.delete(target);
-            pending.delete(target);
-          }
+  const connectObserver = (root) => {
+    if (!current()) return;
+    if (root === scrollRoot) return;
+    scrollRoot?.removeEventListener('scroll', onScroll);
+    window.clearTimeout(scrollIdleTimer);
+    scrollIdleTimer = undefined;
+    scrolling = false;
+    scrollRoot = root;
+    scrollRoot.addEventListener('scroll', onScroll, { passive: true });
+    observer?.disconnect();
+    nearViewport.clear();
+    pending.clear();
+    const connection = ++observerRevision;
+    observer = new IntersectionObserver((records) => {
+      if (!current() || connection !== observerRevision) return;
+      for (const { target, isIntersecting } of records) {
+        if (isIntersecting) {
+          nearViewport.add(target);
+          pending.add(target);
+        } else {
+          nearViewport.delete(target);
+          pending.delete(target);
         }
-        // Add the whole delivery before draining, so one work budget covers
-        // the observer callback even when many rows enter together.
-        void drain();
-      }, { root, rootMargin: '600px 0px', threshold: 0 });
-      for (const row of tbody.children) observer.observe(row);
+      }
+      // Add the whole delivery before draining, so one work budget covers
+      // the observer callback even when many rows enter together.
+      void drain();
+    }, { root, rootMargin: '600px 0px', threshold: 0 });
+    for (const row of tbody.children) observer.observe(row);
   };
 
+  // The default stylesheet makes the wrapper scroll on desktop and the
+  // manager scroll on mobile. Don't force layout on the just-inserted table
+  // to discover this. Validate after layout for themes with other scroll roots.
+  const checkRoot = () => {
+    if (current()) connectObserver(findVerticalScrollRoot(startElement));
+  };
+  let resizeObserver;
   const api = {
     start(root) {
       startElement = root;
-      connectObserver();
-      window.addEventListener('resize', connectObserver);
+      const manager = root.closest?.('.stwid--entry-manager');
+      if (manager && window.matchMedia && window.ResizeObserver) {
+        connectObserver(window.matchMedia('(max-width: 1000px)').matches ? manager : root);
+        resizeObserver = new window.ResizeObserver(checkRoot);
+        resizeObserver.observe(root);
+        resizeObserver.observe(manager);
+      } else {
+        checkRoot();
+      }
+      window.addEventListener('resize', checkRoot);
       window.addEventListener('pointerup', deferPointerRelease);
       window.addEventListener('pointercancel', releasePointer);
     },
-    async refreshColumns() {
+    async refreshColumns(onReady) {
       const generation = ++revision;
       const checkpoint = createWorkBudget({ maxItems: 100 });
-      for (const row of tbody.children) {
+      // Sorting or filtering may move rows while the work budget yields.
+      for (const row of Array.from(tbody.children)) {
         if (!current() || generation !== revision) return;
-        row.stwidRefreshPending?.();
+        if (!row.stwidSyncColumns) continue; // Sortable inserts a temporary row while dragging.
+        row.stwidSyncColumns();
         if (nearViewport.has(row)) pending.add(row);
         const pause = checkpoint();
         if (pause) await pause;
       }
+      if (!current() || generation !== revision) return;
+      onReady();
       void drain();
     },
     remove(row) {
@@ -186,7 +204,8 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
       disposed = true;
       revision++;
       observer?.disconnect();
-      window.removeEventListener('resize', connectObserver);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', checkRoot);
       window.removeEventListener('pointerup', deferPointerRelease);
       window.removeEventListener('pointercancel', releasePointer);
       window.clearTimeout(pointerReleaseTimer);

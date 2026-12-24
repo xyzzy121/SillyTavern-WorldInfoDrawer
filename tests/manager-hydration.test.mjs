@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { createWorkBudget } from '../src/shared/utils.js';
 import * as utils from '../src/entry-manager/entry-manager.utils.js';
-import { ENTRY_MANAGER_RECURSION_OPTIONS } from '../src/shared/constants.js';
+import { ENTRY_MANAGER_RECURSION_OPTIONS, ENTRY_MANAGER_TABLE_COLUMNS } from '../src/shared/constants.js';
 import { createSelectionCounter } from '../src/entry-manager/table/table.selection.js';
 import { syncEntryToggleChecked } from '../src/shared/entry-toggle-a11y.js';
 
@@ -50,6 +50,12 @@ class Element {
   }
   get firstElementChild() { return this.children[0] ?? null; }
   append(...children) { for (const child of children) { if (typeof child !== 'object') continue; this.children.push(child); child.parentElement = this; } }
+  insertBefore(child, reference) {
+    const index = reference === null ? this.children.length : this.children.indexOf(reference);
+    assert.notEqual(index, -1, 'The next cell must be in the same row');
+    this.children.splice(index, 0, child);
+    child.parentElement = this;
+  }
   setAttribute(key, value) { this.attributeWrites.set(key, (this.attributeWrites.get(key) ?? 0) + 1); this.attributes.set(key, String(value)); if (key === 'data-col') this.dataset.col = value; }
   getAttribute(key) { return this.attributes.get(key); }
   hasAttribute(key) { return this.attributes.has(key); }
@@ -80,8 +86,10 @@ function controlledTimers() {
   };
 }
 
-async function hydrationHarness({ count = 100, yieldTask = () => Promise.resolve(), timers = { setTimeout, clearTimeout } } = {}) {
+async function hydrationHarness({ count = 100, yieldTask = () => Promise.resolve(), timers = { setTimeout, clearTimeout }, mobile } = {}) {
   let observer;
+  let resizeObserver;
+  let styleReads = 0;
   let current = true;
   let disposed = 0;
   let hydrated = 0;
@@ -102,8 +110,17 @@ async function hydrationHarness({ count = 100, yieldTask = () => Promise.resolve
   const { createTableHydration } = await loadModule('../src/entry-manager/table/table.hydration.js', {
     '../../shared/utils.js': { createWorkBudget: (options) => createWorkBudget({ ...options, now: () => 0, yieldTask }) },
   }, {
-    getComputedStyle: (element) => ({ overflowY: element.overflowY }),
+    getComputedStyle: (element) => { styleReads++; return { overflowY: element.overflowY }; },
     window: {
+      matchMedia: mobile === undefined ? undefined : (query) => {
+        assert.equal(query, '(max-width: 1000px)');
+        return { matches: mobile };
+      },
+      ResizeObserver: class {
+        constructor(callback) { Object.assign(this, { callback, targets: [], disconnected: false }); resizeObserver = this; }
+        observe(target) { this.targets.push(target); }
+        disconnect() { this.disconnected = true; }
+      },
       addEventListener: (name, callback) => windowListeners.set(name, callback),
       removeEventListener: (name) => windowListeners.delete(name),
       setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
@@ -118,6 +135,7 @@ async function hydrationHarness({ count = 100, yieldTask = () => Promise.resolve
   const controller = createTableHydration({ tbody, isRenderCurrent: () => current, onDispose: () => { disposed++; } });
   controller.start(wrapper);
   return { controller, get observer() { return observer; }, manager, wrapper, rows, tbody, windowListeners,
+    resizeObserver, styleReads: () => styleReads,
     hydrated: () => hydrated, disposed: () => disposed, close: () => { current = false; } };
 }
 
@@ -341,6 +359,76 @@ test('scroll-root changes and disposal cancel timers, listeners and obsolete obs
   assert.equal(h.hydrated(), 0);
 });
 
+test('initial scroll roots avoid layout and ResizeObserver corrects a themed layout after rendering', async () => {
+  for (const mobile of [false, true]) {
+    const h = await hydrationHarness({ count: 2, mobile });
+    const initial = h.observer;
+    const expected = mobile ? h.manager : h.wrapper;
+    const corrected = mobile ? h.wrapper : h.manager;
+    assert.equal(initial.options.root, expected);
+    assert.equal(h.styleReads(), 0, 'Opening must not read computed styles to find the scroll root');
+    assert.deepEqual(h.resizeObserver.targets, [h.wrapper, h.manager]);
+    h.wrapper.clientHeight = mobile ? 400 : 10000;
+    h.resizeObserver.callback();
+    assert.equal(initial.disconnected, true);
+    assert.equal(expected.listeners.has('scroll'), false);
+    assert.equal(corrected.listeners.has('scroll'), true);
+    const replacement = h.observer;
+    assert.equal(replacement.options.root, corrected);
+    assert.deepEqual(replacement.targets, h.rows);
+    h.resizeObserver.callback();
+    assert.equal(h.observer, replacement, 'Stable layout must not reconnect the observer');
+    h.controller.dispose();
+    assert.equal(h.resizeObserver.disconnected, true);
+    const reads = h.styleReads();
+    h.resizeObserver.callback();
+    assert.equal(h.styleReads(), reads, 'Queued resize callbacks must stop after teardown');
+  }
+});
+
+test('only the latest column refresh reveals the header after synchronizing every row, even during a sort', async () => {
+  const gate = deferred();
+  const h = await hydrationHarness({ count: 101, yieldTask: () => gate.promise });
+  const synced = [];
+  const events = [];
+  for (const [index, row] of h.rows.entries()) row.stwidSyncColumns = () => synced.push(index);
+  const last = h.rows.at(-1);
+  h.observer.callback([{ target: last, isIntersecting: true }]);
+  last.stwidHydrate = () => events.push('hydrate');
+  h.tbody.children.unshift(new Element('tr')); // Sortable drag placeholder
+  const obsolete = h.controller.refreshColumns(() => events.push('obsolete'));
+  assert.equal(synced.length, 100);
+  synced.length = 0;
+  const latest = h.controller.refreshColumns(() => {
+    assert.deepEqual(synced, h.rows.map((_, index) => index));
+    events.push('ready');
+  });
+  assert.equal(synced.length, 100);
+  assert.deepEqual(events, []);
+  h.tbody.children.unshift(h.tbody.children.pop());
+  gate.resolve();
+  await Promise.all([obsolete, latest]);
+  assert.deepEqual(events, ['ready', 'hydrate']);
+  assert.equal(h.hydrated(), 1, 'Offscreen rows only need their previews synchronized');
+  h.controller.dispose();
+});
+
+test('a column refresh suspended after its final batch cannot reveal a closed or replaced table', async () => {
+  for (const close of ['dispose', 'replace']) {
+    const gate = deferred();
+    const h = await hydrationHarness({ count: 100, yieldTask: () => gate.promise });
+    let synced = 0;
+    for (const row of h.rows) row.stwidSyncColumns = () => { synced++; };
+    const work = h.controller.refreshColumns(() => assert.fail('An obsolete table must not apply column visibility'));
+    assert.equal(synced, h.rows.length);
+    if (close === 'dispose') h.controller.dispose();
+    else h.close();
+    gate.resolve();
+    await work;
+    h.controller.dispose();
+  }
+});
+
 test('selection counts stay correct across filtering, bulk selection, deletion and independent table renders', () => {
   const counter = createSelectionCounter();
   const rows = Array.from({ length: 1000 }, () => ({}));
@@ -404,7 +492,7 @@ test('pending drag cells expose a stable real Sortable grip without eagerly buil
   assert.equal(hydrated.firstElementChild.children.filter((element) => element.tagName === 'BUTTON').length, 2);
 });
 
-test('all logical rows and UID zero remain available while controls are deferred and hidden columns stay empty', async () => {
+test('logical rows and UID zero remain available while controls are deferred and hidden columns are absent', async () => {
   const h = await rowHarness();
   assert.equal(h.dom.order.entries.A[0], h.row);
   assert.equal(h.row.selected, true);
@@ -414,9 +502,48 @@ test('all logical rows and UID zero remain available while controls are deferred
   h.cache.A.entries[0] = { ...h.entry, depth: 9 };
   h.row.stwidHydrate();
   assert.equal(depth().querySelector('input').value, 9, 'Hydration reads canonical data at activation');
-  const hidden = h.row.children.find((cell) => cell.getAttribute('data-col') === 'characterFilter');
-  assert.equal(hidden.hasAttribute('data-stwid-pending'), true);
-  assert.equal(hidden.textContent, '');
+  assert.equal(h.row.stwidHydrateCell('characterFilter'), undefined);
+  assert.deepEqual(h.row.children.map((cell) => cell.dataset.col), ['select', 'enabled', 'entry', 'strategy', 'position', 'depth']);
+});
+
+test('revealing hidden columns inserts current values in header order and preserves edited controls across toggles', async () => {
+  const h = await rowHarness({ visibleColumns: { drag: true, trigger: true } });
+  const columns = h.options.entryManagerState.columns;
+  const cell = (key) => h.row.children.find((child) => child.dataset.col === key);
+  const assertOrder = () => assert.deepEqual(h.row.children.map((child) => child.dataset.col),
+    ENTRY_MANAGER_TABLE_COLUMNS.map(({ key }) => key).filter((key) => columns[key]));
+  assertOrder();
+  h.cache.A.entries[0] = { ...h.entry, order: 42, group: 'Updated', ignoreBudget: true };
+  h.row.stwidRefreshFields(new Set(['order', 'group', 'ignoreBudget']));
+  assert.equal(cell('order'), undefined);
+  Object.assign(columns, { budget: true, order: true, group: true });
+  h.row.stwidSyncColumns();
+  assertOrder();
+  assert.equal(cell('group').textContent, 'Updated');
+  assert.equal(cell('budget').textContent, 'Ignore budget');
+  assert.equal(cell('order').textContent, '42');
+  assert.equal(cell('order').querySelector('input'), null);
+  h.cache.A.entries[0].order = 43;
+  const order = h.row.stwidHydrateCell('order').querySelector('input');
+  assert.equal(order.value, 43);
+  order.value = '99';
+  const group = cell('group');
+  columns.order = columns.group = false;
+  h.row.stwidSyncColumns();
+  assert.equal(group.tabIndex, -1);
+  assert.equal(group.textContent, '');
+  h.cache.A.entries[0].group = 'Newest';
+  for (const key of Object.keys(columns)) columns[key] = true;
+  h.row.stwidSyncColumns();
+  h.row.stwidSyncColumns();
+  assertOrder();
+  assert.equal(cell('group'), group);
+  assert.equal(group.tabIndex, 0);
+  assert.equal(group.textContent, 'Newest');
+  assert.equal(cell('characterFilter').textContent, 'No filter');
+  assert.equal(cell('order').querySelector('input'), order);
+  assert.equal(order.value, '99', 'Hiding an edited control must preserve its draft');
+  assert.equal(h.saves(), 0);
 });
 
 test('strategy and position edits succeed without a mounted Book Browser row or shared control references', async () => {

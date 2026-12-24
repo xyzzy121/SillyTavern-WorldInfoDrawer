@@ -41,6 +41,78 @@ async function browser({ ensureRows = async () => true, openRow = async () => tr
   return { state, opened, open: module.namespace.openEntry, navigation: navigation.namespace };
 }
 
+for (const outcome of ['mounted', 'stale', 'canceled']) {
+  test(`a cold UID-zero jump opens before the list finishes and never reopens it (${outcome})`, async () => {
+    const remaining = deferred();
+    const fixture = await browser({
+      async ensureRows(name, options) {
+        assert.equal(name, 'A');
+        assert.equal(options.priorityUid, 0);
+        await options.onPriorityRow(row, () => true);
+        const mounted = await remaining.promise;
+        if (mounted) dom.entry[0] = { root: row };
+        return mounted;
+      },
+    });
+    const { dom } = fixture.state.cache.A;
+    const row = dom.entry[0].root;
+    delete dom.entry[0];
+    const jump = fixture.open('A', 0);
+    await turn();
+    assert.deepEqual(fixture.opened, ['A'], 'the editor can open while the remaining rows are pending');
+    assert.equal(dom.entry[0], undefined);
+    if (outcome === 'canceled') fixture.navigation.cancelEntryNavigation();
+    remaining.resolve(outcome !== 'stale');
+    assert.equal(await jump, outcome === 'mounted');
+    assert.deepEqual(fixture.opened, ['A']);
+    assert.equal(fixture.state.navigationBooks.size, 0);
+    assert.equal(fixture.navigation.hasPendingEntryNavigation(), false);
+  });
+}
+
+test('a queued save replacing the entries during a cold jump opens the updated row once', async () => {
+  let builds = 0;
+  const fixture = await browser({
+    async ensureRows(name, options) {
+      const book = fixture.state.cache[name];
+      builds++;
+      if (builds === 1) {
+        const original = book.entries;
+        const target = { stwidOpenEntry: async token => {
+          assert.equal(token.isCurrent(), true);
+          book.entries = { 0: { uid: 0, comment: 'updated' } };
+          assert.equal(token.isCurrent(), false);
+          return false;
+        } };
+        await options.onPriorityRow(target, () => book.entries === original);
+        return false;
+      }
+      assert.equal(options.onPriorityRow, undefined);
+      assert.equal(book.entries[0].comment, 'updated');
+      return true;
+    },
+  });
+  assert.equal(await fixture.open('A', 0), true);
+  assert.equal(builds, 2);
+  assert.deepEqual(fixture.opened, ['A']);
+  assert.equal(fixture.state.navigationBooks.size, 0);
+});
+
+test('a superseded jump never retries after the book receives a save', async () => {
+  let builds = 0;
+  const fixture = await browser({
+    async ensureRows(name) {
+      builds++;
+      fixture.state.cache[name].entries = { 0: { uid: 0 } };
+      fixture.navigation.cancelEntryNavigation();
+      return false;
+    },
+  });
+  assert.equal(await fixture.open('A', 0), false);
+  assert.equal(builds, 1);
+  assert.deepEqual(fixture.opened, []);
+});
+
 test('a later cross-book jump wins over a slower unmounted-book jump', async () => {
   const pending = deferred();
   const fixture = await browser({ ensureRows: (name) => name === 'A' ? pending.promise : true });
