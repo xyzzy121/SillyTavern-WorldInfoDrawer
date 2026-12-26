@@ -1,5 +1,72 @@
 # WorldInfoDrawer validation
 
+## December 24, 2026 — shared primary lorebook visibility
+
+The control build was Drawer `1b03834` with the six loading changes and
+[Hide Primary Lorebooks 1.0.2](https://github.com/xyzzy121/SillyTavern-HidePrimaryLorebooks/commit/e9dcf2cba16b1a21b47466b673665eface473e6f).
+The updated pair was Drawer `3a616ea` (2.4.0) and
+[Hide Primary Lorebooks 1.1.0](https://github.com/xyzzy121/SillyTavern-HidePrimaryLorebooks/commit/e2765992b1f9f6a553f755093dffd289f4299e33).
+Tests used separate SillyTavern 1.20.1 profiles on loopback, synthetic data,
+Node 26.2.0 and Playwright 1.64.0. No live installation or model was used.
+The control and candidate included the full extension trees. The served
+candidate files were checked against the source by SHA-256.
+
+**Folder safety.** With the control build, opening a two-book folder in
+Entry Manager and switching from All Books to All Active and back changed
+the row count from 34 to 0 to **62**. A probability edit reached an outside
+book. Repeating the same action with the fix returned to 34. Both members
+read back as 36 and the outside book stayed at 100. With the larger member
+hidden, the browser test went from 34 to 2 to 0 to 2. The unapplied value
+survived, no visibility change wrote a book and Apply sent one request for
+the eligible two-entry book. Revealing the hidden book restored 34 rows.
+
+**Assignments.** The two extensions worked independently, in both
+mixed-version combinations and together. On mobile Chromium the
+[assignment check](tests/mobile/verify-primary-assignments.mjs) selected
+hidden primary books in the character primary, character additional, chat
+and persona pickers. It verified all four values on the server, reloaded
+the page, reopened the pickers and restored the previous synthetic persona.
+An early repeat selected an option while the character dialog was opening,
+before SillyTavern attached its save handler. The check now waits for the
+opening animation and the successful character edit response.
+
+**Automated checks.** All 225 Drawer and six companion Node tests passed.
+The tests cover both extension startup orders, exact name matching, shared
+ownership, cancellation, direct navigation to UID 0, dirty editors, folder
+membership changes, empty scopes, filtered rows, queued saves and recovery
+after a rejected save. Both manifests parsed, all 107 JavaScript modules
+passed syntax checks and both Git diffs passed whitespace checks.
+
+**Browser results.** All 196 distinct cases have a passing result across
+the original runs and explicit reruns. The [browser instructions](tests/mobile/README.md)
+list the viewport and project selections. The original 188 cases used
+seven mobile sizes in Chromium and WebKit. Eight integration cases added
+mobile and desktop controls, including Select2. Browser emulation does
+not establish timings or input behavior on a physical phone.
+
+| Run | Passed | Failed |
+| --- | ---: | ---: |
+| Original regression matrix | 156 | 32 |
+| Explicit reruns and new integration cases | 49 | 1 |
+| Final manager, loading and integration cases at 390 × 844 and desktop | 26 | 0 |
+| Remaining WebKit folder picker case at 360 × 800 | 1 | 0 |
+| Total attempts | 232 | 33 |
+
+Initial failures included early interactions during startup, reloads with
+pending host requests and a close followed immediately by a reopen. The
+helpers wait for host readiness, Drawer initialization and completed
+transitions. Synthetic entries supply the host's character filter array so
+fixture migration cannot trigger an unrelated save. No automatic retries
+were used.
+
+The WebKit rerun uncovered a real bulk edit display bug. The server saved
+the requested position but an offscreen cell still displayed its previous
+value. A host update replaced cached entry objects during a batched UI
+refresh. The fix checks object identity before writing, then reads current
+values for surviving rows when refreshing controls. A deterministic Node
+test replaces the entry map after 200 rows. The original browser assertion
+passed on both engines in the final run.
+
 ## October 15, 2026 — upstream adoption and mobile context menus
 
 Reviewed upstream `328f26d`, `176ca1c`, and `0db1a3c` against fork `60f62f5`.

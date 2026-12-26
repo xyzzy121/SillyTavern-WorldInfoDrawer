@@ -1,5 +1,131 @@
 # Performance and responsiveness validation
 
+## December 24, 2026 — primary lorebook compatibility
+
+The control was Drawer `1b03834`, which already includes the six loading
+improvements described below. The candidate was Drawer `3a616ea`.
+Standalone runs loaded only the Drawer. Paired runs added Hide Primary
+Lorebooks `e9dcf2c` to the control and `e276599` to the candidate. Both
+versions displayed the same books in these comparisons. The mixed workload
+below measures the new behavior separately.
+
+SillyTavern 1.20.1 served synthetic books over loopback. Playwright 1.64.0
+started a fresh Chromium 156.0.8078.4 context for each run at 1440 × 1000
+or mobile 390 × 844 with 2× CPU slowdown. Both trees used the same request
+routing and timing probes. The order alternated within each comparison.
+The main run had 38 discarded warmups and 114 measured trials. Each cell
+below shows medians in milliseconds across three trials per version. The
+[complete timing table](tests/mobile/primary-lorebook-timings.csv) also gives
+the ranges, sample counts, input delays and long tasks for each stage.
+
+### Loading the same 4,000 entries
+
+Startup runs from Drawer module evaluation through the last list pass.
+Opening measures the first click after the host has settled through a
+visible Drawer and two animation frames. Cached refresh rebuilds the list.
+
+| Books × entries | Configuration | Desktop startup | Mobile startup | Desktop cached | Mobile cached |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 100 × 40 | Drawer alone | 447 → 398 | 640 → 639 | 59 → 70 | 163 → 158 |
+| 100 × 40 | Paired | 395 → 395 | 641 → 675 | 88 → 86 | 162 → 178 |
+| 500 × 8 | Drawer alone | 1,175 → 1,083 | 1,660 → 1,583 | 180 → 171 | 520 → 436 |
+| 500 × 8 | Paired | 1,093 → 1,058 | 1,753 → 1,787 | 158 → 183 | 532 → 468 |
+| 1,000 × 4 | Drawer alone | 1,828 → 1,830 | 2,867 → 2,904 | 268 → 274 | 765 → 751 |
+| 1,000 × 4 | Paired | 1,802 → 1,839 | 3,126 → 3,188 | 281 → 268 | 735 → 745 |
+
+Every startup completed one list pass with one read per book. The check
+for which books needed entry rows ran three times at startup and twice
+per cached refresh at all four library sizes, including the single book. The full
+library stays available for direct links and assignments. Cached refresh,
+source changes, search and visibility changes made no book reads or writes.
+For the paired 100-book case, first open took 32 → 30 ms on desktop and
+39 → 37 ms on mobile. Matching an entry took 167 → 167 ms and 184 → 183 ms
+respectively, including the debounce.
+
+### Hiding one book in four
+
+The updated pair started with 75, 375 or 750 visible books. Each toggle or
+primary reassignment produced one notification. The 100-book case waited
+for both the list and the open Entry Manager, verifying the book and UID
+of each row. It rebuilt the table once per change. The larger library
+cases measured the Drawer with Entry Manager closed.
+
+| Action | Desktop median (range) | Mobile median (range) |
+| --- | ---: | ---: |
+| Reveal 1,000 entries, table grows to 4,000 | 1,106 (1,076–1,374) | 3,272 (2,792–3,440) |
+| Hide 1,000 entries, table returns to 3,000 | 1,026 (915–1,140) | 2,244 (2,063–2,448) |
+| Reassign one primary, table stays at 3,000 | 945 (823–1,046) | 2,478 (2,471–3,981) |
+| Reveal 125 of 500 books, list only | 49 (49–49) | 230 (182–232) |
+| Reveal 250 of 1,000 books, list only | 80 (60–99) | 465 (452–481) |
+
+Input delay was measured with trusted F18 key events sent every 80 ms,
+from the event timestamp until its handler ran. The 95th percentile pools
+events across measured trials. Blank cells indicate no events sampled.
+With the 100-book mixed library, the mobile 95th percentile was 3 ms during
+entry search and 1,527 ms during reveal with Entry Manager open. Replacing
+thousands of table rows is still expensive. These builds do not virtualize rows.
+
+### One 4,000-entry book
+
+| Action | Desktop alone | Desktop paired | Mobile alone | Mobile paired |
+| --- | ---: | ---: | ---: | ---: |
+| Expand | 906 → 920 | 990 → 861 | 2,236 → 2,233 | 2,267 → 2,227 |
+| Jump to the final mounted row | 891 → 718 | 731 → 687 | 1,022 → 1,109 | 1,078 → 1,205 |
+| Reopen clean editor | 510 → 512 | 772 → 472 | 183 → 201 | 196 → 197 |
+| Open Entry Manager | 1,823 → 1,716 | 1,795 → 1,628 | 3,729 → 3,852 | 3,813 → 3,814 |
+| Focus first order field | 143 → 135 | 150 → 132 | 388 → 376 | 390 → 377 |
+| Scroll to last editable row | 415 → 379 | 420 → 372 | 592 → 577 | 657 → 1,022 |
+| Reveal Sticky | 1,564 → 2,000 | 1,601 → 1,632 | 4,257 → 4,301 | 4,348 → 4,701 |
+| Apply and save probability | 1,404 → 1,204 | 1,306 → 1,457 | 3,279 → 3,150 | 2,638 → 3,874 |
+
+Each run began with a reset book. All 32 runs reused the clean editor,
+created 4,000 manager rows with ten initial cells each and populated 4,000
+Sticky cells on first reveal. Every bulk action submitted one save. An
+independent read after the timer stopped verified all 4,000 probabilities.
+
+### Follow-up measurements
+
+The larger differences and inconsistent results were checked with fresh
+warmups and five measured trials per version. The CSV keeps the initial
+and repeat batches separate. One desktop repeat stopped after its first
+warmup because Windows refused the host's file rename while resetting the
+synthetic book. That batch was discarded and restarted from the first
+warmup. The failure happened during fixture setup, outside the timed saves.
+
+On 100 books the standalone desktop repeat reversed the initial startup
+and refresh differences, measuring 350 → 368 ms and 83 → 74 ms. Paired
+mobile startup again had a higher median, 599 → 661 ms, with overlapping
+ranges of 588–975 and 575–758 ms. The median time spent loading books
+went from 475 to 517 ms. Header construction took 106 → 116 ms. Both
+versions made exactly 100 reads. Median cached refresh was 155 ms for
+both and first open was 39 → 35 ms.
+
+The desktop repeat showed why the initial 772 → 472 ms paired editor
+reopen should be treated cautiously. It measured 476 → 508 ms the second
+time. Bulk completion was 1,143 → 1,155 ms standalone and 1,130 → 1,134 ms
+paired. The corresponding 95th-percentile input delays were 255 → 358 ms
+and 284 → 354 ms. First Sticky reveal took 1,372 → 1,559 ms standalone
+and 1,460 → 1,630 ms paired. The first reveal still creates a cell for
+every row. The reveal code was unchanged between these two builds.
+
+On paired mobile the repeat reduced the apparent scroll difference to
+637 → 655 ms and bulk completion to 3,306 → 3,340 ms. First Sticky reveal
+was still slower at 3,958 → 4,735 ms, with overlapping ranges. The
+95th-percentile input delay during bulk apply rose in both comparisons,
+from 746 to 925 ms initially and 692 to 888 ms on repeat.
+
+The new bulk path validates one book, updates its entries and submits
+the complete payload before yielding to refresh controls. This avoids
+leaving partial edits in memory if a later book becomes ineligible.
+In a separate mobile test of the updated pair, a trial version yielded
+after collecting targets and before committing changes. This reduced
+95th-percentile input delay from 804 to 480 ms. It also moved median
+request submission from 109 to 777 ms and completion from 3,321 to
+3,605 ms. This diagnostic used only manager opening and bulk apply,
+one warmup and three measured trials per variant. In the diagnostic CSV
+rows, the control is the shipped pair and the candidate adds the yield.
+The additional yield was left out of the shipped version.
+
 ## Loading changes after ed3dc98
 
 The initial grouping setting now matches the first list request. During a full
