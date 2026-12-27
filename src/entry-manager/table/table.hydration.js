@@ -14,9 +14,10 @@ export function findVerticalScrollRoot(start) {
 }
 
 /** One observer and one cancellable queue for a complete manager render. */
-export function createTableHydration({ tbody, isRenderCurrent, onDispose = () => {} }) {
+export function createTableHydration({ tbody, isRenderCurrent, onDispose = () => {}, onRootChange }) {
   const pending = new Set();
   const nearViewport = new Set();
+  const observed = new WeakSet();
   let observer;
   let disposed = false;
   let running = false;
@@ -41,7 +42,8 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
         // Keep the native pointer target alive through pointerup/click even if
         // the observer's deferred delivery arrives between those two events.
         if (pointerCell && row.contains(pointerCell)) continue;
-        if (row.isConnected && nearViewport.has(row) && !row.classList.contains('stwid--state-filtered')) {
+        if (row.isConnected && row.parentElement === tbody && observed.has(row) &&
+            nearViewport.has(row) && !row.classList.contains('stwid--state-filtered')) {
           row.stwidHydrate?.();
         }
         const pause = checkpoint();
@@ -140,6 +142,9 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
     observer = new IntersectionObserver((records) => {
       if (!current() || connection !== observerRevision) return;
       for (const { target, isIntersecting } of records) {
+        // unobserve() does not retract an already queued delivery. A stale
+        // callback must not put an evicted control back in either strong Set.
+        if (!observed.has(target) || target.parentElement !== tbody || !target.isConnected) continue;
         if (isIntersecting) {
           nearViewport.add(target);
           pending.add(target);
@@ -152,7 +157,8 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
       // the observer callback even when many rows enter together.
       void drain();
     }, { root, rootMargin: '600px 0px', threshold: 0 });
-    for (const row of tbody.children) observer.observe(row);
+    for (const row of tbody.children) if (!row.classList.contains('stwid--row-gap')) api.add(row);
+    onRootChange?.(root);
   };
 
   // The default stylesheet makes the wrapper scroll on desktop and the
@@ -194,7 +200,13 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
       onReady();
       void drain();
     },
+    add(row) {
+      if (!current() || !observer) return;
+      observed.add(row);
+      observer.observe(row);
+    },
     remove(row) {
+      observed.delete(row);
       observer?.unobserve(row);
       nearViewport.delete(row);
       pending.delete(row);

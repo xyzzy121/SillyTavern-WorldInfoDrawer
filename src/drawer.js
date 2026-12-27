@@ -307,6 +307,7 @@ const buildAndAttachDrawerDom = ({
   wireMobileBackButton({ dom, editorPanelApi, getCurrentEditor, mobileBackBtn });
 
   const listPanelApi = initBookBrowser({
+    editorPanel: editorPanelApi,
     primaryLorebooks,
     isPrimaryBookHidden: primaryLorebooks.isHidden,
     getCurrentEditor,

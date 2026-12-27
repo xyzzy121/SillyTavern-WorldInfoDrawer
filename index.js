@@ -109,6 +109,17 @@ const bindFeatureSettingControls = (wrapper) => {
 
   bindFeatureCheckbox(folderGroupingCheckbox, 'featureFolderGrouping');
   bindFeatureCheckbox(amsCheckbox, 'featureAdditionalMatchingSources');
+  for (const view of ['manager', 'drawer']) {
+    const select = wrapper.querySelector(`#stwid-${view}-rendering`);
+    if (!select) continue;
+    const key = `${view}Rendering`;
+    select.value = Settings.instance[key];
+    select.addEventListener('change', () => {
+      Settings.instance[key] = select.value === 'full' ? 'full' : 'auto';
+      Settings.instance.save();
+      window.dispatchEvent(new CustomEvent('stwid-rendering-change', { detail: view }));
+    });
+  }
 };
 
 const bindHiddenTabControls = (wrapper) => {

@@ -5,6 +5,8 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { createEntryManagerFilters } from '../src/entry-manager/logic/logic.filters.js';
 import { createScopeMemory, entryManagerRowKey, resolveManagerBooks } from '../src/entry-manager/logic/logic.scope.js';
 import { createWorkBudget } from '../src/shared/utils.js';
+import { createManagerModel } from '../src/entry-manager/table/table.model.js';
+import { createSelectionCounter } from '../src/entry-manager/table/table.selection.js';
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const deferred = () => {
@@ -418,6 +420,7 @@ async function renderHarness({ saveWorldInfo = async () => {}, ensureCustomDispl
   };
   const { createEntryManagerRenderer } = await loadModule('../src/entry-manager/bulk-editor-tab/bulk-editor-tab.js', {
     './bulk-editor-tab.sections.js': sections,
+    '../table/table.find.js': { installManagerFind() {} },
     '../logic/logic.scope.js': { createScopeMemory, entryManagerRowKey },
     '../../shared/multiselect-dropdown.js': { closeOpenMultiselectDropdownMenus() {} },
     '../../shared/book-reload.js': { registerBookReloadHooks() {} },
@@ -622,6 +625,104 @@ test('revoking a book while the previous save is in flight prevents cache and sh
   assert.deepEqual(sent, ['A']);
 });
 
+test('logical selection and reverse bulk order survive row eviction, interleaved books and UID zero', async () => {
+  const { runBulkNumericFieldApply } = await loadBulkHelpers();
+  const cache = { A: { entries: {} }, B: { entries: {} } };
+  const counter = createSelectionCounter();
+  const order = { tbody: new Element('tbody') };
+  const model = order.model = createManagerModel({ order, cache, current: () => true, counter, filter() {} });
+  for (let uid = 0; uid < 4; uid++) {
+    for (const book of ['A', 'B']) {
+      cache[book].entries[uid] = { uid, order: -1 };
+      model.add(book, uid);
+    }
+  }
+  model.select(model.get('A', 1), false);
+  model.filter(model.get('B', 2), true);
+  model.flush();
+  assert.equal(model.matching.length, 7);
+  assert.deepEqual(counter.snapshot(), { total: 8, selected: 7, visible: 7, visibleSelected: 6 });
+  const obsolete = new Element('tr');
+  obsolete.querySelector = () => assert.fail('Stale row retained');
+  model.get('A', 3).row = obsolete;
+  const input = new Element('input');
+  const saves = [];
+  await runBulkNumericFieldApply({
+    dom: { order }, cache, applyButton: new Element(), reverse: true,
+    isEntryManagerRowSelected: record => record.selected,
+    resolveValue: (_, i) => i, entryField: 'order', rowInputName: 'order',
+    buildSavePayload: name => Object.values(cache[name].entries).map(e => e.order),
+    saveWorldInfo(name, payload) {
+      saves.push([name, payload]);
+      if (name === 'B') {
+        model.get('A', 3).row = null;
+        obsolete.isConnected = false;
+        model.get('A', 0).row = { querySelector: () => input };
+      }
+    },
+  });
+  assert.deepEqual(saves, [['B', [4, 3, -1, 0]], ['A', [5, -1, 2, 1]]]);
+  assert.equal(input.value, '5');
+  assert.deepEqual(counter.snapshot(), { total: 8, selected: 7, visible: 7, visibleSelected: 6 });
+});
+
+test('overlapping logical UID remaps preserve drafts, matching sets, selection, cache lookup and Find', () => {
+  const cache = { A: { entries: { 0: { uid: 0 }, 1: { uid: 1 } } } };
+  const memory = createScopeMemory();
+  const root = {};
+  const order = { memory, filter: { root } };
+  const model = createManagerModel({ order, cache, current: () => true, counter: createSelectionCounter(), filter() {} });
+  const first = model.add('A', 0), second = model.add('A', 1);
+  model.select(second, false);
+  root.stwidScriptMatches = new Set([first.key]);
+  order.findKey = second.key;
+  order.findOrigin = { key: first.key, column: 'drag', index: 1 };
+  memory.capture(model.rows, record => record.selected);
+  const input = { name: 'order', value: '731', matches: () => true };
+  input.closest = () => ({ dataset: { col: 'order' }, closest: () => first });
+  const tbody = new Element('tbody');
+  memory.watch(tbody, () => true);
+  tbody.listeners.get('input')({ type: 'input', target: input });
+  cache.A.entries = { 1: { uid: 1, comment: 'First' }, 2: { uid: 2, comment: 'Second' } };
+  model.remap('A', new Map([[0, 1], [1, 2]]));
+  assert.equal(model.get('A', 0), undefined);
+  assert.equal(model.get('A', 1), first);
+  assert.equal(model.get('A', 2), second);
+  assert.equal(first.data.comment, 'First');
+  assert.equal(second.data.comment, 'Second');
+  assert.equal(order.findKey, second.key);
+  assert.equal(order.findOrigin.key, first.key, 'the overlapping source UID must move exactly once');
+  assert.deepEqual([...root.stwidScriptMatches], [first.key]);
+  assert.equal(memory.selectionFor(first.key), true);
+  assert.equal(memory.selectionFor(second.key), false);
+  const restored = { name: 'order' };
+  memory.restoreDrafts({ key: first.key, stwidHydrateCell: () => ({ querySelector: () => restored }) });
+  assert.equal(restored.value, '731');
+  memory.restoreDrafts({ key: second.key, stwidHydrateCell: assert.fail });
+  model.remove(first);
+  assert.equal(order.findOrigin, undefined, 'a reused UID must not inherit the deleted focus target');
+});
+
+test('filtering and moving logical entries never consult a mounted row or cross a hidden neighbour', () => {
+  const { api, dom, entries } = filterHarness();
+  const cache = { A: { entries: Object.fromEntries(entries.filter(e => e.book === 'A').map(e => [e.data.uid, e.data])) } };
+  const counter = createSelectionCounter();
+  const model = dom.order.model = createManagerModel({
+    order: dom.order, cache, current: () => true, counter, filter: api.createEntryManagerRowFilter(),
+  });
+  for (const uid of [1, 2, 4]) model.add('A', uid);
+  model.flush();
+  assert.deepEqual(model.matching.map(r => r.uid), ['1']);
+  assert.equal(counter.snapshot().visibleSelected, 1);
+  assert.equal(model.rows.every(record => record.row === null), true);
+  cache.A.entries[4] = { ...cache.A.entries[1], uid: 4 };
+  api.createEntryManagerRowFilter()(model.get('A', 4), cache.A.entries[4]);
+  model.move(model.get('A', 4), model.get('A', 1), false);
+  assert.deepEqual(model.rows.map(r => r.uid), ['4', '1', '2']);
+  assert.deepEqual(model.matching.map(r => r.uid), ['4', '1']);
+  assert.equal(counter.snapshot().visibleSelected, 2);
+});
+
 test('a render superseded during custom-order saving cannot build or append a table', async () => {
   const save = deferred();
   const h = await renderHarness({
@@ -673,7 +774,9 @@ test('row construction filters within each budget and stops at the first obsolet
     './table.hydration.js': { createTableHydration: () => ({ start() {}, dispose() {} }) },
     '../entry-manager.utils.js': { createCharacterFilterIndex: () => ({}) },
     './table.body.character-filter.js': { resetCharacterFilterCells() {} },
-    './table.selection.js': { createSelectionCounter: () => ({}) },
+    './table.selection.js': { createSelectionCounter },
+    './table.model.js': { createManagerModel },
+    './table.view.js': { installTableView() {}, useManagerWindow: () => false },
   }, {
     document: {
       createElement: (tag) => new Element(tag),
@@ -681,7 +784,7 @@ test('row construction filters within each budget and stops at the first obsolet
     },
   });
   const running = buildTableBody({
-    dom, entries: Array.from({ length: 1000 }, (_, uid) => ({ book: 'A', data: { uid } })),
+    dom, cache: { A: { entries: {} } }, entries: Array.from({ length: 1000 }, (_, uid) => ({ book: 'A', data: { uid } })),
     isRenderCurrent: () => current,
     createEntryManagerRowFilter: () => () => { filtered += 1; },
     updateEntryManagerSelectAllButton: () => assert.fail('Obsolete builds must not publish selection state'),
@@ -693,6 +796,50 @@ test('row construction filters within each budget and stops at the first obsolet
   gate.resolve();
   await running;
   assert.equal(filtered, 50);
+});
+
+test('a host change during a construction yield rebuilds once from current entries, before publishing the view', async () => {
+  const gate = deferred();
+  const dom = { order: {} };
+  let refreshed = 0;
+  let published = 0;
+  const cache = { A: { entries: { 0: { uid: 0 }, 1: { uid: 1 } } } };
+  const { buildTableBody } = await loadModule('../src/entry-manager/table/table.body.js', {
+    '../../shared/utils.js': {
+      createWorkBudget: () => () => gate.promise,
+    },
+    './table.body.row-sorting.js': { setupEntryManagerSorting: () => ({}) },
+    './table.body.cells.js': { buildEntryManagerRow: () => assert.fail('virtual rows should mount through the viewport') },
+    './table.hydration.js': { createTableHydration: () => ({ start() {}, dispose() {} }) },
+    '../entry-manager.utils.js': { createCharacterFilterIndex: () => ({}) },
+    './table.body.character-filter.js': { resetCharacterFilterCells() {} },
+    './table.selection.js': { createSelectionCounter },
+    './table.model.js': { createManagerModel },
+    './table.view.js': { installTableView() { published++; }, useManagerWindow: () => true },
+  }, {
+    document: {
+      createElement: (tag) => Object.assign(new Element(tag), { replaceChildren() { this.children = []; } }),
+      querySelector: () => ({ querySelector: () => new Element() }),
+    },
+  });
+  const entries = () => Object.values(cache.A.entries).map(data => ({ book: 'A', data }));
+  const running = buildTableBody({
+    dom, cache, entries: entries(), getLatestEntries: () => { refreshed++; return entries(); },
+    isRenderCurrent: () => true, createEntryManagerRowFilter: () => () => {},
+    updateEntryManagerSelectAllButton: () => {},
+  });
+  await turn();
+  assert.equal(dom.order.model.rows.length, 1);
+  assert.equal(published, 0);
+  cache.A.entries = { 58: { uid: 58 } };
+  dom.order.model.changedDuringBuild = true;
+  gate.resolve();
+  await running;
+  assert.equal(refreshed, 1);
+  assert.equal(published, 1);
+  assert.deepEqual(dom.order.model.rows.map(record => record.uid), ['58']);
+  assert.equal(dom.order.model.get('A', 0), undefined);
+  assert.equal(dom.order.selection.counter.snapshot().selected, 1);
 });
 
 test('the manager toggle can close pending rendering while preserving dirty guards and open locking', async () => {

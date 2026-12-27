@@ -5,6 +5,8 @@ import { createTableHydration } from './table.hydration.js';
 import { createCharacterFilterIndex } from '../entry-manager.utils.js';
 import { resetCharacterFilterCells } from './table.body.character-filter.js';
 import { createSelectionCounter } from './table.selection.js';
+import { createManagerModel } from './table.model.js';
+import { installTableView, useManagerWindow } from './table.view.js';
 
 // Even lightweight row placeholders share a bounded budget with initial filters.
 const ROW_BUILD_BATCH_SIZE = 50;
@@ -70,6 +72,7 @@ export async function buildTableBody({
   isRenderCurrent,
   createEntryManagerRowFilter,
   entries,
+  getLatestEntries,
   entryManagerState,
   dom,
   cache,
@@ -110,7 +113,12 @@ export async function buildTableBody({
   // from stale controls before their listeners can mutate the cache.
   const queue = dom.order.saveQueue ??= createBookSaveSerializer(saveWorldInfo, buildSavePayload, dom.order.canSaveBook);
   const current = () => isRenderCurrent() && dom.order.tbody === tbody;
-  const enqueueSave = (name) => current() ? queue(name) : Promise.resolve(false);
+  const enqueueSave = (name) => {
+    if (!current()) return Promise.resolve(false);
+    const pending = queue(name);
+    dom.order.refreshFind?.();
+    return pending;
+  };
   const guard = (event) => {
     const book = event.target.closest('tr[data-book]')?.getAttribute('data-book');
     if (!current() || (book && dom.order.canSaveBook?.(book) === false)) event.stopImmediatePropagation();
@@ -128,6 +136,13 @@ export async function buildTableBody({
   };
   const strategyLabels = optionLabels(strategyTemplate);
   const positionLabels = optionLabels(positionTemplate);
+  const model = dom.order.model = createManagerModel({
+    order: dom.order, cache, current, counter: dom.order.selection.counter, filter: createEntryManagerRowFilter(),
+  });
+  Object.assign(model, {
+    strategyLabels, positionLabels, entryState, isOutletPosition, characterFilterIndex,
+    virtual: useManagerWindow(entries.length, dom.order),
+  });
   const { getVisibleEntryManagerRows, updateCustomOrderFromDom, disposeSorting } = setupEntryManagerSorting({
     tbody,
     dom,
@@ -143,13 +158,10 @@ export async function buildTableBody({
     getEntryManagerRows,
   });
 
-  const applyRowFilters = createEntryManagerRowFilter();
-  const checkpoint = createWorkBudget({ maxItems: ROW_BUILD_BATCH_SIZE });
-  for (let i = 0; i < entries.length; i++) {
-    if (!isRenderCurrent()) { disposeSorting?.(); return tbody; }
-    const entryRow = entries[i];
+  const mount = record => {
     const row = buildEntryManagerRow({
-      entryRow,
+      record,
+      entryRow: { book: record.book, data: record.data },
       entryManagerState,
       characterFilterIndex,
       strategyLabels,
@@ -182,29 +194,51 @@ export async function buildTableBody({
       getVisibleEntryManagerRows,
       updateCustomOrderFromDom,
     });
-    applyRowFilters(row, entryRow.data);
-    tbody.append(row);
-    const pause = checkpoint();
-    if (pause) await pause;
-    // A newer render may have replaced dom.order.tbody during the yield;
-    // abandon this stale build so we don't repopulate outdated state.
-    if (!isRenderCurrent() || dom.order.tbody !== tbody) { disposeSorting?.(); return tbody; }
-  }
+    dom.order.memory?.restoreDrafts(row);
+    return row;
+  };
 
-  updateEntryManagerSelectAllButton();
-
-  dom.order.hydration = createTableHydration({
+  // Install cleanup before the first yield. A close or scope replacement
+  // during construction must also release sorting and document listeners.
+  const hydration = dom.order.hydration = createTableHydration({
     tbody,
     isRenderCurrent,
+    onRootChange: root => model.attach(root),
     onDispose: () => {
       disposeSorting?.();
-      resetCharacterFilterCells();
+      model.dispose?.();
       if (dom.order.tbody === tbody) {
-        dom.order.entries = {};
+        resetCharacterFilterCells();
+        dom.order.model = undefined;
+        dom.order.entries = Object.create(null);
         dom.order.tbody = undefined;
         dom.order.selection = undefined;
       }
     },
+  });
+  while (current()) {
+    const checkpoint = createWorkBudget({ maxItems: model.virtual ? 1000 : ROW_BUILD_BATCH_SIZE });
+    for (const entryRow of entries) {
+      const record = model.add(entryRow.book, entryRow.data.uid);
+      if (!model.virtual) tbody.append(mount(record));
+      const pause = checkpoint();
+      if (pause) await pause;
+      if (!current()) { hydration.dispose(); return tbody; }
+      if (model.changedDuringBuild) break;
+    }
+    if (!model.changedDuringBuild) break;
+    entries = getLatestEntries();
+    model.restartBuild();
+    model.virtual = useManagerWindow(entries.length, dom.order);
+    dom.order.entries = Object.create(null);
+    resetCharacterFilterCells();
+    tbody.replaceChildren();
+  }
+  if (!current()) { hydration.dispose(); return tbody; }
+  updateEntryManagerSelectAllButton();
+  installTableView({
+    model, tbody, order: dom.order, mount, hydration,
+    columns: () => 4 + Object.values(entryManagerState.columns).filter(Boolean).length,
   });
 
   return tbody;

@@ -7,7 +7,7 @@ const entries = {
   1: { uid: 1, comment: 'South', key: ['summer'] },
 };
 
-test('a primary header starts filtered and a forced editor mount keeps the book hidden', async () => {
+test('a hidden primary header never builds a list for a direct target', async () => {
   const { slice, runtime } = await makeBooksView();
   runtime.isPrimaryBookHidden = name => name === 'A';
   await slice.renderBook('A', null, { entries });
@@ -16,43 +16,28 @@ test('a primary header starts filtered and a forced editor mount keeps the book 
   dom.entryList.classList.remove('stwid--state-collapsed');
   await slice.updateEntryDemand();
   assert.deepEqual(Object.keys(dom.entry), []);
-  assert.equal(await slice.ensureBookRows('A', { force: true }), true);
+  assert.equal(await slice.ensureBookRows('A', { priorityUid: 0 }), false);
   assert.equal(dom.root.classList.contains('stwid--filter-visibility'), true);
-  assert.deepEqual(Object.keys(dom.entry), ['0', '1']);
+  assert.deepEqual(Object.keys(dom.entry), []);
   await slice.updateEntryDemand();
   assert.deepEqual(Object.keys(dom.entry), []);
 });
 
-test('a cold jump sizes the editor with the completed list detached, then publishes the same row once', async () => {
-  const { slice, runtime } = await makeBooksView();
-  const render = runtime.renderEntry;
-  const rendered = [];
-  runtime.renderEntry = (entry, name, before, options) => {
-    rendered.push(entry.uid);
-    return render(entry, name, before, options);
-  };
+test('a query-hidden target cannot trigger expansion of a Full list', async () => {
+  const { slice, runtime, listState } = await makeBooksView();
   await slice.renderBook('A', null, { entries });
   const { dom } = runtime.cache.A;
-  const opened = [];
-  const mounted = await slice.ensureBookRows('A', {
-    force: true,
-    priorityUid: 1,
-    onPriorityRow: async (row, isCurrent) => {
-      assert.equal(isCurrent(), true);
-      assert.deepEqual(rendered, [0, 1], 'there must be no more row batches after opening the editor');
-      assert.equal(row.isConnected, false);
-      assert.equal(row.dataset.uid, '1');
-      row.classList.add('stwid--state-active');
-      opened.push(row);
-      return true;
-    },
-  });
-  assert.equal(mounted, true);
-  assert.deepEqual(rendered, [0, 1]);
-  assert.equal(opened.length, 1);
-  assert.equal(dom.entry[1].root, opened[0]);
-  assert.equal(dom.entry[1].root.classList.contains('stwid--state-active'), true);
-  assert.deepEqual(dom.entryList.children, [dom.entry[0].root, opened[0]]);
+  listState.searchEntriesInput = { checked: true };
+  listState.searchInput = { value: 'winter' };
+  assert.equal(slice.matchesEntry('A', 0), true);
+  assert.equal(slice.matchesEntry('A', 1), false);
+  assert.equal(await slice.ensureBookRows('A', { priorityUid: 1 }), false);
+  assert.equal(dom.entryList.classList.contains('stwid--state-collapsed'), true);
+  assert.deepEqual(Object.keys(dom.entry), []);
+  dom.name.click();
+  assert.equal(await slice.ensureBookRows('A', { priorityUid: 0 }), true);
+  assert.deepEqual(dom.entryList.children, [dom.entry[0].root, dom.entry[1].root]);
+  assert.equal(dom.entry[1].root.classList.contains('stwid--filter-query'), true);
 });
 
 test('sort changes during expansion are applied before publishing the detached list', async () => {
@@ -64,35 +49,27 @@ test('sort changes during expansion are applied before publishing the detached l
   });
   runtime.sortEntries = (items, _, order) => order === 'descending' ? items.reverse() : items;
   await slice.renderBook('A', null, { entries });
-  const building = slice.ensureBookRows('A', { force: true });
+  runtime.cache.A.dom.name.click();
+  const building = slice.ensureBookRows('A');
   direction = 'descending';
   gate.resolve();
   assert.equal(await building, true);
   assert.deepEqual(runtime.cache.A.dom.entryList.children.map((row) => row.dataset.uid), ['1', '0']);
 });
 
-test('a replaced book invalidates the priority callback before it can publish old rows', async () => {
-  const { slice, runtime } = await makeBooksView();
+test('a newly excluded book cannot publish an in-flight Full list for a direct target', async () => {
+  const gate = Promise.withResolvers();
+  const { slice, runtime } = await makeBooksView({ checkpoint: () => gate.promise });
   await slice.renderBook('A', null, { entries });
-  const previous = runtime.cache.A;
-  let calls = 0;
-  const result = await slice.ensureBookRows('A', {
-    force: true,
-    priorityUid: 0,
-    onPriorityRow: async (row, isCurrent) => {
-      calls++;
-      assert.equal(row.dataset.uid, '0');
-      assert.equal(isCurrent(), true);
-      await slice.renderBook('A', null, { entries: {} });
-      assert.equal(isCurrent(), false);
-      return false;
-    },
-  });
-  assert.equal(calls, 1);
-  assert.equal(result, false);
-  assert.equal(previous.dom.root.isConnected, false);
-  assert.deepEqual(Object.keys(runtime.cache.A.dom.entry), []);
-  assert.equal(runtime.cache.A.dom.entryList.children.length, 0);
+  const { dom } = runtime.cache.A;
+  dom.name.click();
+  const building = slice.ensureBookRows('A', { priorityUid: 0 });
+  dom.root.classList.add('stwid--filter-visibility');
+  await slice.updateEntryDemand();
+  gate.resolve();
+  assert.equal(await building, false);
+  assert.deepEqual(Object.keys(dom.entry), []);
+  assert.equal(dom.entryList.children.length, 0);
 });
 
 test('expansion publishes one populated list and both header controls follow it across remounts', async () => {
@@ -130,10 +107,9 @@ test('expansion publishes one populated list and both header controls follow it 
   }
 });
 
-test('a pinned expansion keeps the latest collapse state and search when it publishes', async () => {
+test('a Full expansion checks the latest search when it publishes', async () => {
   const pause = Promise.withResolvers();
   const { slice, runtime, listState } = await makeBooksView({ checkpoint: () => pause.promise });
-  runtime.navigationBooks = new Set(['A']);
   await slice.renderBook('A', null, { entries });
   const book = runtime.cache.A;
   const { dom } = book;
@@ -142,7 +118,6 @@ test('a pinned expansion keeps the latest collapse state and search when it publ
   const building = slice.ensureBookRows('A');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(initial.getAttribute('aria-busy'), 'true');
-  dom.collapseToggle.click();
   listState.searchEntriesInput = { checked: true };
   listState.searchInput = { value: 'WINTER' };
   let registered;
@@ -150,10 +125,10 @@ test('a pinned expansion keeps the latest collapse state and search when it publ
   pause.resolve();
   assert.equal(await building, true);
   assert.equal(registered, dom.entryList);
-  assert.equal(dom.entryList.classList.contains('stwid--state-collapsed'), true);
+  assert.equal(dom.entryList.classList.contains('stwid--state-collapsed'), false);
   assert.equal(dom.entry[0].root.classList.contains('stwid--filter-query'), false);
   assert.equal(dom.entry[1].root.classList.contains('stwid--filter-query'), true);
-  runtime.navigationBooks.clear();
+  dom.collapseToggle.click();
   await slice.updateEntryDemand();
   assert.equal(dom.entryList.children.length, 0);
 });

@@ -98,7 +98,7 @@ export const registerCharacterFilterRowFilterHook = (applyToRow) => {
 
 export const refreshCharacterFilterRowFilters = (element, entryData) => {
   if (!applyCharacterFilterRowFilters) return;
-  const row = element?.closest?.('tr');
+  const row = element?.model ? element : element?.closest?.('tr');
   if (row) applyCharacterFilterRowFilters(row, entryData);
 };
 
@@ -112,7 +112,17 @@ export const closeOpenCharacterFilterDropdown = () => {
 /** Called before the table is rebuilt: drop the old rows' cells and close any dropdown. */
 export const resetCharacterFilterCells = () => {
   closeOpenCharacterFilterDropdown();
+  for (const cell of characterFilterCells.values()) cell.close.dispose?.();
   characterFilterCells.clear();
+};
+
+export const releaseCharacterFilterCell = (book, uid) => {
+  if (!characterFilterCells.size) return;
+  const key = cellKey(book, uid);
+  const cell = characterFilterCells.get(key);
+  if (!cell) return;
+  cell.close.dispose?.();
+  characterFilterCells.delete(key);
 };
 
 export const remapCharacterFilterCells = (book, uidMap) => {

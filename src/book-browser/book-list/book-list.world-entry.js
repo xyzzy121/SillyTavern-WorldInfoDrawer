@@ -5,28 +5,47 @@ import { applyEntryToggleA11y, syncEntryToggleChecked } from '../../shared/entry
 
 let context = null;
 
-// Lazily memoized `#entry_edit_template` child nodes. The template markup is
-// static and host-provided, so we clone from these cached references instead of
-// re-querying `document` on every entry render. Only successful lookups are
-// cached (`??=` leaves the variable null on a miss), so an early lookup before
-// ST has rendered the template is retried on the next entry rather than
-// permanently caching a broken null.
-let killSwitchTemplateNode = null;
-let stateSelectorTemplateNode = null;
-
-const getKillSwitchTemplateNode = () => {
-  killSwitchTemplateNode ??= document.querySelector(
-    '#entry_edit_template [name="entryKillSwitch"]',
-  );
-  return killSwitchTemplateNode;
-};
-
-const getStateSelectorTemplateNode = () => {
-  stateSelectorTemplateNode ??= document.querySelector(
-    '#entry_edit_template [name="entryStateSelector"]',
-  );
-  return stateSelectorTemplateNode;
-};
+// Cache only the inert, host-derived shell. A clone never carries another
+// entry's UID, labels, selection, listeners or pending state. Retry when
+// either host template was unavailable during early startup.
+let rowTemplate;
+function createRowShell() {
+  if (rowTemplate) {
+    const entry = rowTemplate.cloneNode(true);
+    const controls = entry.children[2].children;
+    return { entry, isEnabled: controls[0], strategySelect: controls[1] };
+  }
+  const div = className => {
+    const node = document.createElement('div');
+    node.className = className;
+    return node;
+  };
+  const entry = div('stwid--entry');
+  entry.setAttribute('role', 'listitem');
+  const selector = div('stwid--selector');
+  selector.title = 'Click to select entry';
+  selector.append(div('stwid--icon fa-solid fa-square'));
+  const body = div('stwid--body');
+  body.append(div('stwid--comment'), div('stwid--key'));
+  const status = div('stwid--status');
+  const isEnabled = document.querySelector('#entry_edit_template [name="entryKillSwitch"]')?.cloneNode(true);
+  if (isEnabled) {
+    isEnabled.classList.add('stwid--enabled');
+    isEnabled.title = 'Enable/disable this entry';
+    isEnabled.setAttribute('aria-label', 'Enable or disable this entry');
+    status.append(isEnabled);
+  }
+  const strategySelect = document.querySelector('#entry_edit_template [name="entryStateSelector"]')?.cloneNode(true);
+  if (strategySelect) {
+    strategySelect.classList.add('stwid--strategy');
+    strategySelect.title = 'Entry strategy';
+    strategySelect.setAttribute('aria-label', 'Entry strategy');
+    status.append(strategySelect);
+  }
+  entry.append(selector, body, status, div('stwid--actions'));
+  if (isEnabled && strategySelect) rowTemplate = entry.cloneNode(true);
+  return { entry, isEnabled, strategySelect };
+}
 
 export const setWorldEntryContext = (value) => {
   context = value;
@@ -60,41 +79,58 @@ function buildSelectionHelpToast() {
   return help;
 }
 
-export function selectEntryRange(startRow, endRow, entryList) {
-  const rows = Array.from(entryList.children);
-  const start = rows.indexOf(startRow);
-  const end = rows.indexOf(endRow);
-  if (start < 0 || end < 0) return;
-  const from = Math.min(start, end);
-  const to = Math.max(start, end);
-  const selected = new Set(context.selectList);
-  for (let i = from; i <= to; i++) {
-    const row = rows[i];
-    const uid = String(row.dataset.uid);
-    if (!selected.has(uid)) {
-      context.selectAdd(row);
-      context.selectList.push(uid);
-      selected.add(uid);
-    }
+// Keep membership checks constant-time when a large selection remounts.
+// Replacing the array (failed moves, UID remaps, host deletion) invalidates it.
+const selectionSets = new WeakMap();
+const selectedUids = () => {
+  const list = context.selectList;
+  if (!selectionSets.has(list)) selectionSets.set(list, new Set(list));
+  return selectionSets.get(list);
+};
+
+export function selectEntryRange(startUid, endUid, world) {
+  const { order, positions } = world.rowRender;
+  const start = positions?.get(String(startUid));
+  const end = positions?.get(String(endUid));
+  if (start == null || end == null) return;
+  const selected = selectedUids();
+  for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
+    const uid = order[i];
+    if (selected.has(uid)) continue;
+    const row = world.dom.entry[uid]?.root;
+    if (row) context.selectAdd(row);
+    context.selectList.push(uid);
+    selected.add(uid);
   }
 }
 
-async function runEntryStateSave(action) {
-  await action.save();
+const liveEntry = (name, row) => {
+  const world = context.cache[name];
+  const uid = row.dataset.uid;
+  return world?.dom?.entry?.[uid]?.root === row ? world.entries[uid] : null;
+};
+
+// A collapse, search or mode switch can evict the row during a queued save.
+// Keep the lock on the entry and reconcile only the live controls on failure.
+const savingEntries = new WeakSet();
+
+function applyEnabledIcon(toggle, disabled) {
+  if (!toggle) return;
+  toggle.classList.toggle('fa-toggle-off', Boolean(disabled));
+  toggle.classList.toggle('fa-toggle-on', !Boolean(disabled));
+  syncEntryToggleChecked(toggle);
 }
 
-function buildEntrySelector({ entry, name, rowUid, world }) {
-  const selectorButton = document.createElement('div');
-  selectorButton.classList.add('stwid--selector');
-  selectorButton.title = 'Click to select entry';
+function wireEntrySelector(entry, name) {
+  const selectorButton = entry.children[0];
   selectorButton.addEventListener('click', (evt) => {
     const rowUid = entry.dataset.uid;
     evt.preventDefault();
-    if (context.selectFrom !== null && context.selectFrom !== name) return;
+    if (!liveEntry(name, entry) || (context.selectFrom !== null && context.selectFrom !== name)) return;
     evt.stopPropagation();
-    if (context.selectLast && evt.shiftKey) {
-      selectEntryRange(context.selectLast, entry, world.dom.entryList);
-      context.selectLast = entry;
+    if (context.selectLast != null && evt.shiftKey) {
+      selectEntryRange(context.selectLast, rowUid, context.cache[name]);
+      context.selectLast = rowUid;
       return;
     }
 
@@ -108,10 +144,10 @@ function buildEntrySelector({ entry, name, rowUid, world }) {
       });
     }
 
-    if (context.selectList.includes(rowUid)) {
+    if (selectedUids().delete(rowUid)) {
       context.selectRemove(entry);
       context.selectList.splice(context.selectList.indexOf(rowUid), 1);
-      if (context.selectLast === entry) context.selectLast = null;
+      if (context.selectLast === rowUid) context.selectLast = null;
       if (context.selectList.length === 0) {
         context.selectEnd();
       }
@@ -119,105 +155,64 @@ function buildEntrySelector({ entry, name, rowUid, world }) {
     }
 
     context.selectAdd(entry);
+    selectedUids().add(rowUid);
     context.selectList.push(rowUid);
-    context.selectLast = entry;
+    context.selectLast = rowUid;
   });
-
-  const icon = document.createElement('div');
-  icon.classList.add('stwid--icon');
-  icon.classList.add('fa-solid', 'fa-square');
-  selectorButton.append(icon);
-  return selectorButton;
 }
 
-function buildEntryBody({ world, worldEntry }) {
-  const body = document.createElement('div');
-  body.classList.add('stwid--body');
-
-  const comment = document.createElement('div');
-  world.dom.entry[worldEntry.uid].comment = comment;
-  comment.classList.add('stwid--comment');
-  comment.textContent = worldEntry.comment;
-  body.append(comment);
-
-  const key = document.createElement('div');
-  world.dom.entry[worldEntry.uid].key = key;
-  key.classList.add('stwid--key');
-  key.textContent = worldEntry.key.join(', ');
-  body.append(key);
-
-  return body;
-}
-
-function buildEntryStatusControls({ entry, entryName, world, worldEntry }) {
-  const status = document.createElement('div');
-  status.classList.add('stwid--status');
+function wireEntryStatusControls({ entry, isEnabled, strategySelect }, entryName, worldEntry) {
+  const status = entry.children[2];
   status.addEventListener('click', (evt) => {
     evt.stopPropagation();
   });
 
-  let isSavingState = false;
+  const markSaving = (cachedEntry, saving) => {
+    if (saving) savingEntries.add(cachedEntry);
+    else savingEntries.delete(cachedEntry);
+    entry.stwidSaving = saving;
+    if (!saving) context.cache[entryName]?.rowRender?.window?.schedule();
+  };
   const saveEntryState = () =>
     typeof context.enqueueEntryStateSave === 'function'
       ? context.enqueueEntryStateSave(entryName)
       : context.saveWorldInfo(entryName, context.buildSavePayload(entryName), true);
 
-  const isEnabledTemplate = getKillSwitchTemplateNode();
-  const isEnabled = isEnabledTemplate?.cloneNode(true);
   if (isEnabled) {
-    world.dom.entry[worldEntry.uid].isEnabled = isEnabled;
-    isEnabled.classList.add('stwid--enabled');
-    isEnabled.title = 'Enable/disable this entry';
-    isEnabled.setAttribute('aria-label', 'Enable or disable this entry');
-
-    const applyEnabledIcon = (disabled) => {
-      isEnabled.classList.toggle('fa-toggle-off', Boolean(disabled));
-      isEnabled.classList.toggle('fa-toggle-on', !Boolean(disabled));
-      syncEntryToggleChecked(isEnabled);
-    };
-
-    applyEnabledIcon(worldEntry.disable);
+    applyEnabledIcon(isEnabled, worldEntry.disable);
     isEnabled.addEventListener('click', async () => {
-      if (isSavingState) return;
-
-      const cachedEntry = context.cache[entryName]?.entries?.[entry.dataset.uid];
-      if (!cachedEntry) return;
+      const cachedEntry = liveEntry(entryName, entry);
+      if (!cachedEntry || entry.stwidSaving || savingEntries.has(cachedEntry)) return;
       const prevDisabled = cachedEntry.disable;
       const nextDisabled = !prevDisabled;
       cachedEntry.disable = nextDisabled;
       mirrorEntryFieldsToOriginalData(context.cache[entryName], cachedEntry, ['disable']);
-      applyEnabledIcon(nextDisabled);
-      isSavingState = true;
+      applyEnabledIcon(isEnabled, nextDisabled);
+      markSaving(cachedEntry, true);
       isEnabled.disabled = true;
       try {
-        await runEntryStateSave({ save: saveEntryState });
+        await saveEntryState();
       } catch {
-        cachedEntry.disable = prevDisabled;
-        mirrorEntryFieldsToOriginalData(context.cache[entryName], cachedEntry, ['disable']);
-        applyEnabledIcon(prevDisabled);
+        const current = context.cache[entryName];
+        if (current?.entries?.[cachedEntry.uid] === cachedEntry && cachedEntry.disable === nextDisabled) {
+          cachedEntry.disable = prevDisabled;
+          mirrorEntryFieldsToOriginalData(current, cachedEntry, ['disable']);
+          applyEnabledIcon(current.dom.entry[cachedEntry.uid]?.isEnabled, prevDisabled);
+        }
         toastr.error('Failed to save entry state. Changes were not persisted.');
       } finally {
-        isSavingState = false;
+        markSaving(cachedEntry, false);
         isEnabled.disabled = false;
       }
     });
     applyEntryToggleA11y(isEnabled);
-    status.append(isEnabled);
   }
 
-  const strategyTemplate = getStateSelectorTemplateNode();
-  const strategySelect = strategyTemplate?.cloneNode(true);
   if (strategySelect) {
-    world.dom.entry[worldEntry.uid].strategy = strategySelect;
-    strategySelect.classList.add('stwid--strategy');
-    strategySelect.title = 'Entry strategy';
-    strategySelect.setAttribute('aria-label', 'Entry strategy');
     strategySelect.value = entryState(worldEntry);
     strategySelect.addEventListener('change', async () => {
-      if (isSavingState) return;
-
-      const cachedEntry = context.cache[entryName]?.entries?.[entry.dataset.uid];
-      if (!cachedEntry) return;
+      const cachedEntry = liveEntry(entryName, entry);
+      if (!cachedEntry || entry.stwidSaving || savingEntries.has(cachedEntry)) return;
       const prevConstant = cachedEntry.constant;
       const prevVectorized = cachedEntry.vectorized;
       switch (strategySelect.value) {
@@ -241,44 +236,53 @@ function buildEntryStatusControls({ entry, entryName, world, worldEntry }) {
         'constant',
         'vectorized',
       ]);
-      isSavingState = true;
+      const strategy = strategySelect.value;
+      markSaving(cachedEntry, true);
       strategySelect.disabled = true;
       try {
-        await runEntryStateSave({ save: saveEntryState });
+        await saveEntryState();
       } catch {
-        cachedEntry.constant = prevConstant;
-        cachedEntry.vectorized = prevVectorized;
-        mirrorEntryFieldsToOriginalData(context.cache[entryName], cachedEntry, [
-          'constant',
-          'vectorized',
-        ]);
-        strategySelect.value = entryState({ constant: prevConstant, vectorized: prevVectorized });
+        const current = context.cache[entryName];
+        if (current?.entries?.[cachedEntry.uid] === cachedEntry && entryState(cachedEntry) === strategy) {
+          cachedEntry.constant = prevConstant;
+          cachedEntry.vectorized = prevVectorized;
+          mirrorEntryFieldsToOriginalData(current, cachedEntry, ['constant', 'vectorized']);
+          const select = current.dom.entry[cachedEntry.uid]?.strategy;
+          if (select) select.value = entryState(cachedEntry);
+        }
         toastr.error('Failed to save entry strategy. Changes were not persisted.');
       } finally {
-        isSavingState = false;
+        markSaving(cachedEntry, false);
         strategySelect.disabled = false;
       }
     });
-    status.append(strategySelect);
   }
-
-  return status;
 }
 
 function attachEntryInteractionHandlers({ entry, entryName }) {
   const open = async (navigation) => {
-    const cachedEntry = context.cache[entryName]?.entries?.[entry.dataset.uid];
-    if (!cachedEntry) return false;
+    if (!liveEntry(entryName, entry)) return false;
+    const book = context.cache[entryName];
+    const uid = entry.dataset.uid;
     const ownsNavigation = !navigation;
     navigation ??= beginEntryNavigation();
     try {
-      return await context.editorPanel.openEntryEditor({
-        entry: cachedEntry,
-        entryDom: entry,
-        name: entryName,
-        navigation,
-        isTokenCurrent: navigation.isCurrent,
-      });
+      // Clicking immediately after an inline save can overlap the host
+      // acknowledgement. Retry the new map once, just like a direct jump.
+      for (let attempt = 0; attempt < 2; ++attempt) {
+        const entries = book.entries;
+        if (!entries[uid] || !navigation.isCurrent() || context.cache[entryName] !== book ||
+            entry.dataset.uid !== uid) return false;
+        const opened = await context.editorPanel.openEntryEditor({
+          entry: entries[uid],
+          entryDom: entry,
+          name: entryName,
+          navigation,
+          isTokenCurrent: navigation.isCurrent,
+        });
+        if (opened || book.entries === entries) return opened;
+      }
+      return false;
     } finally {
       if (ownsNavigation) navigation.finish();
     }
@@ -294,44 +298,48 @@ function attachEntryInteractionHandlers({ entry, entryName }) {
   });
 }
 
-export const renderEntry = async (worldEntry, name, before = null, options = {}) => {
+export const renderEntry = (worldEntry, name, before = null, options = {}) => {
   // Demand rendering builds a private row set and publishes it atomically.
   // Event handlers still resolve saved data through the canonical cache.
   const world = options.world ?? context.cache[name];
   const rowUid = String(worldEntry.uid);
-  world.dom.entry[worldEntry.uid] = {};
-  const entry = document.createElement('div');
-  {
-    world.dom.entry[worldEntry.uid].root = entry;
-    entry.classList.add('stwid--entry');
-    entry.dataset.uid = rowUid;
-    entry.addEventListener('selectstart', (evt) => evt.preventDefault());
-    entry.addEventListener('dragstart', (evt) => {
-      if (context.selectFrom === null || !context.selectList?.includes(entry.dataset.uid)) {
-        evt.preventDefault();
-        return;
-      }
-      context.dom.books.classList.add('stwid--state-dragging');
-      context.dom.books.stwidDragEntryBook = name;
-      evt.dataTransfer.setData('text/plain', entry.textContent);
-    });
-    entry.addEventListener('dragend', () => {
-      context.dom.books.stwidDragEntryBook = null;
-      context.dom.books.classList.remove('stwid--state-dragging');
-      void context.updateEntryDemand?.();
-    });
-    entry.append(buildEntrySelector({ entry, name, rowUid, world }));
-    entry.append(buildEntryBody({ world, worldEntry }));
-    entry.append(buildEntryStatusControls({ entry, entryName: name, world, worldEntry }));
-    const actions = document.createElement('div');
-    {
-      actions.classList.add('stwid--actions');
-      entry.append(actions);
+  const shell = createRowShell();
+  const { entry, isEnabled, strategySelect } = shell;
+  const [comment, key] = entry.children[1].children;
+  world.dom.entry[worldEntry.uid] = { root: entry, comment, key, isEnabled, strategy: strategySelect };
+  comment.textContent = worldEntry.comment;
+  key.textContent = worldEntry.key.join(', ');
+  entry.dataset.uid = rowUid;
+  entry.addEventListener('selectstart', (evt) => evt.preventDefault());
+  entry.addEventListener('dragstart', (evt) => {
+    if (context.selectFrom !== name || !selectedUids().has(entry.dataset.uid) || !liveEntry(name, entry)) {
+      evt.preventDefault();
+      return;
     }
-    attachEntryInteractionHandlers({ entry, entryName: name });
+    context.dom.books.classList.add('stwid--state-dragging');
+    context.dom.books.stwidDragEntryBook = name;
+    context.dom.books.stwidDragEntry = entry;
+    evt.dataTransfer.setData('text/plain', entry.textContent);
+  });
+  entry.addEventListener('dragend', () => {
+    context.dom.books.stwidDragEntryBook = null;
+    context.dom.books.stwidDragEntry = null;
+    context.cache[name]?.rowRender?.window?.schedule();
+    context.dom.books.classList.remove('stwid--state-dragging');
+    void context.updateEntryDemand?.();
+  });
+  wireEntrySelector(entry, name);
+  wireEntryStatusControls(shell, name, worldEntry);
+  attachEntryInteractionHandlers({ entry, entryName: name });
 
-    if (before) before.insertAdjacentElement('beforebegin', entry);
-    else world.dom.entryList.append(entry);
-    return entry;
+  if (context.selectFrom === name && context.selectList && selectedUids().has(rowUid)) {
+    context.selectAdd(entry);
   }
+  if (context.currentEditor?.name === name && String(context.currentEditor.uid) === rowUid) {
+    entry.classList.add('stwid--state-active');
+  }
+  if (options.attach === false) return entry;
+  if (before) before.insertAdjacentElement('beforebegin', entry);
+  else world.dom.entryList.append(entry);
+  return entry;
 };

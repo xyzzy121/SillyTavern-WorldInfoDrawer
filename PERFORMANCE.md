@@ -1,5 +1,109 @@
 # Performance and responsiveness validation
 
+## December 27, 2026 — virtualized rows and cached entry navigation
+
+The control is WorldInfo Drawer `c74a072`. Both versions used Hide Primary
+Lorebooks `e276599`, the same synthetic fixtures and a disposable
+SillyTavern 1.20.1 loopback host. Chromium 156 ran at 1440 × 1000 and
+with an emulated 390 × 844 touch viewport at 2× CPU slowdown. Each profile
+had a warmup and three matched rounds with alternating order in fresh browser
+contexts. The single-book runs preceded the final adjustment to how multiple
+lists share the scrollport. The workers could overlap. These medians describe one machine
+and should be read as indicative, especially for short timings.
+
+### Opening and scrolling
+
+All times are milliseconds, control → Auto. Opening ends after the first
+rows appear, including editable controls for Entry Manager. Four scroll
+jumps go to 25%, 50%, 75% and the end. The measurements check the last UID
+and wait for its order control in Entry Manager. Return checks UID 0.
+Each operation includes two frames. The total is the median of each trial's
+sum, so adding the individual medians may give a different result. Mounted
+rows exclude spacers.
+
+| Entries | Profile | View | Open | Four jumps | Return | Total | Rows at open |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 500 | desktop | Drawer | 115 → 70 | 164 → 166 | 33 → 67 | 313 → 303 | 500 → 37 |
+| 500 | desktop | Manager | 368 → 136 | 295 → 331 | 32 → 184 | 731 → 650 | 500 → 22 |
+| 500 | mobile | Drawer | 451 → 114 | 166 → 184 | 33 → 65 | 647 → 363 | 500 → 32 |
+| 500 | mobile | Manager | 595 → 243 | 344 → 417 | 32 → 214 | 966 → 859 | 500 → 19 |
+| 4000 | desktop | Drawer | 1161 → 85 | 164 → 166 | 33 → 66 | 1358 → 317 | 4000 → 37 |
+| 4000 | desktop | Manager | 2317 → 104 | 622 → 298 | 35 → 186 | 2974 → 603 | 4000 → 22 |
+| 4000 | mobile | Drawer | 2291 → 124 | 151 → 172 | 33 → 66 | 2474 → 360 | 4000 → 32 |
+| 4000 | mobile | Manager | 4640 → 347 | 807 → 413 | 23 → 199 | 5571 → 926 | 4000 → 19 |
+
+At 4,000 entries, the median of the per-run 95th percentile input delays
+during Manager opening fell from 866 to 18 ms on desktop and 2,384 to 67 ms
+on mobile. During Drawer expansion those values fell from 846 to 3 ms and
+1,247 to 41 ms. Input probes sent F18 every 80 ms. Short operations include
+few samples, so the exact percentiles are less informative than the large
+change in blocking time.
+
+**Threshold choice.** Auto starts at 500 entries per Manager scope or across
+the expanded, visible books together. In an earlier 200-entry Manager trial,
+the faster opening did not offset the extra scrolling work. At 500, all four
+measured totals improved, although the 10 ms desktop Drawer difference is
+small enough to be noise. Opening a large list makes the biggest difference.
+
+**Revisiting rows costs time.** In particular, Entry Manager waits for 120 ms
+of idle time before creating controls automatically after scrolling. A click
+or keyboard interaction can request an individual control immediately.
+Full mode retains the rows and lets native browser Find see all displayed
+entries. Each view has an independent preference and temporary override.
+
+### Direct navigation with 4,000 cached entries
+
+| Requested entry | Desktop ms | Mobile ms | Rows built on desktop | Rows built on mobile |
+|---|---:|---:|---:|---:|
+| Last UID, book collapsed | 989 → 87 | 846 → 175 | 4000 → 38 | 4000 → 33 |
+| UID 0, editor already open | 762 → 82 | 213 → 98 | 0 → 37 | 0 → 1 |
+| Last UID, primary book hidden | 336 → 50 | 610 → 84 | 4000 → 0 | 4000 → 0 |
+| UID 0, primary book still hidden | 94 → 67 | 199 → 85 | 0 → 0 | 0 → 0 |
+
+Both versions made zero additional book reads or writes during these jumps.
+The construction counts include rows released before the measurement ends.
+The 500-entry mobile jump to a visible last UID was slightly slower, 153 to
+170 ms. Hidden entries open from cache without expanding the book or changing
+the active filters.
+
+### Many expanded books
+
+With 4,000 entries distributed over 500 or 1,000 books, a quarter of the
+books were assigned as primary. Showing those books and hiding them again
+changed the Manager scope from 3,000 to 4,000 and back to 3,000. Each cold
+load made one request per book. A cached reopen made none. Visibility and
+scrolling generated no book writes.
+
+A first implementation waited for intersection callbacks during scrollbar
+jumps. Eight of sixteen measurements found no rows after two frames.
+The revised Drawer locates the destination on large jumps and reads the
+geometry of nearby lists together. All sixteen stops then showed rows, with
+at most 53 mounted. These are single runs per configuration, in milliseconds.
+
+| Library | Profile | Expand | Four jumps | Return | Total |
+|---|---|---:|---:|---:|---:|
+| 500 × 8 | Desktop | 1145 → 267 | 164 → 283 | 34 → 84 | 1343 → 634 |
+| 500 × 8 | Mobile | 2102 → 485 | 870 → 475 | 159 → 100 | 3131 → 1060 |
+| 1000 × 4 | Desktop | 1281 → 617 | 358 → 598 | 32 → 100 | 1671 → 1314 |
+| 1000 × 4 | Mobile | 2554 → 850 | 152 → 785 | 34 → 158 | 2740 → 1794 |
+
+The complete sequence improved in all four runs. Scrolling alone took
+longer in three of them. Full rendering remains an option for frequent
+jumps between previously rendered books.
+
+### Bulk work and library loading
+
+Earlier stage measurements checked a 4,000-entry probability edit, including
+entries that never appeared onscreen. Each variant wrote one book and an
+independent read verified all 4,000 values. The three-run medians for that
+stage were 1,437 → 286 ms on desktop and 4,225 → 399 ms on mobile. These
+figures preceded the final navigation and focus fixes.
+
+Virtualization changes the rows rendered after data is available. Startup
+still reads every book and builds its header. The timings above should not
+be used to estimate a cold-start speedup for libraries with many books.
+See [validation](VALIDATION.md) for regression coverage.
+
 ## December 24, 2026 — primary lorebook compatibility
 
 The control was Drawer `1b03834`, which already includes the six loading

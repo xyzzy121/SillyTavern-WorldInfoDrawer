@@ -15,6 +15,8 @@ export const ENTRY_MANAGER_CELL_ORDER = [
 ];
 const STATIC_COLUMNS = new Set(['select', 'entry']);
 const NUMBER_COLUMNS = new Set(['depth', 'order', 'sticky', 'cooldown', 'delay', 'trigger']);
+const ROW_EVENTS = ['input', 'change', 'click', 'keydown'];
+const rejectDetached = event => event.stopImmediatePropagation();
 
 const createEntryMoveHandle = () => {
   const handle = document.createElement('div');
@@ -39,13 +41,29 @@ export function getEntryManagerCellText(col, entry, options) {
   }
 }
 
-// Rows stay in the table, including filtered/offscreen rows. Bulk operations,
-// selection and native Find therefore retain the complete logical scope.
+// The element is a projection of one logical entry. A later mount can have
+// different cells, controls and heights while retaining the same record.
 export function buildEntryManagerRow(options) {
   const { dom, cache, entryRow, entryManagerState = { columns: {} } } = options;
   const tr = document.createElement('tr');
   tr.setAttribute('data-book', entryRow.book);
   tr.setAttribute('data-uid', entryRow.data.uid);
+  const record = options.record;
+  if (record) {
+    record.row = tr;
+    tr.stwidRecord = record;
+    // Filtered rows never mount in the window, so avoid writing eight
+    // redundant false data attributes for every row encountered on scroll.
+    if (!record.model.virtual) Object.assign(tr.dataset, record.flags);
+    if (record.filtered) tr.classList.add('stwid--state-filtered');
+    if (dom.order.findKey === record.key) tr.classList.add('stwid--find-match');
+    // Events dispatched on a retained, detached control bypass tbody capture.
+    const rejectStale = event => {
+      if (record.row !== tr || !tr.isConnected || !record.model.current() ||
+          !record.data || dom.order.canSaveBook?.(record.book) === false) event.stopImmediatePropagation();
+    };
+    for (const type of ROW_EVENTS) tr.addEventListener(type, rejectStale, true);
+  }
   const rowOptions = { ...options, tr };
   const cells = new Map();
   const visible = (col) => entryManagerState.columns[col] !== false;
@@ -93,7 +111,9 @@ export function buildEntryManagerRow(options) {
   for (const col of ENTRY_MANAGER_CELL_ORDER) {
     if (visible(col)) tr.append(createCell(col));
   }
+  let hydrated = false;
   tr.stwidSyncColumns = () => {
+    hydrated = false;
     let next = null;
     for (let i = ENTRY_MANAGER_CELL_ORDER.length - 1; i >= 0; --i) {
       const col = ENTRY_MANAGER_CELL_ORDER[i];
@@ -110,7 +130,9 @@ export function buildEntryManagerRow(options) {
   };
   tr.stwidHydrateCell = hydrateCell;
   tr.stwidHydrate = () => {
+    if (hydrated) return;
     for (const col of cells.keys()) hydrateCell(col);
+    hydrated = true;
     tr.dataset.stwidHydrated = 'true';
   };
   tr.stwidRefreshPending = () => {
@@ -124,6 +146,8 @@ export function buildEntryManagerRow(options) {
     if (cell.hasAttribute('data-stwid-pending')) return writePlaceholder(col, cell);
     entryRow.data = currentEntry();
     const replacement = buildEntryManagerCell(col, rowOptions);
+    // A retained old cell no longer bubbles to its row's capture guard.
+    if (record) for (const type of ROW_EVENTS) cell.addEventListener(type, rejectDetached, true);
     cell.replaceWith(replacement);
     cells.set(col, replacement);
   };
@@ -146,11 +170,12 @@ export function buildEntryManagerRow(options) {
   };
   tr.stwidRemapUid = (uid) => {
     tr.setAttribute('data-uid', uid);
+    entryRow.data = cache[entryRow.book].entries[uid];
     tr.stwidRefreshCell('entry');
   };
   dom.order.entries[entryRow.book] ??= {};
   dom.order.entries[entryRow.book][entryRow.data.uid] = tr;
-  options.setEntryManagerRowSelected(tr, true);
+  options.setEntryManagerRowSelected(tr, record?.selected ?? true);
   return tr;
 }
 

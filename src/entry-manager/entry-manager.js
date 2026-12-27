@@ -46,16 +46,6 @@ const getMaxDisplayIndex = (entries, getEntryDisplayIndex) => {
   return maxIndex;
 };
 
-const getEntryManagerRowData = ({ entryBook, row, cache }) => {
-  const uid = row.getAttribute('data-uid');
-  if (!uid || !cache[entryBook] || !cache[entryBook].entries[uid]) return null;
-  return {
-    book: entryBook,
-    dom: row,
-    data: cache[entryBook].entries[uid],
-  };
-};
-
 const createEntryAccessors = ({
   cache,
   getSelectedWorldInfo,
@@ -114,27 +104,14 @@ const createEntryAccessors = ({
 
   const getEntryManagerEntries = (
     book = entryManagerState.book,
-    includeDom = false,
+    displayOrder = false,
     dom = null,
   ) => {
-    const source =
-      includeDom && dom?.order?.entries && dom?.order?.tbody
-        ? Object.entries(dom.order.entries)
-            .map(([entryBook, entries]) =>
-              Object.values(entries).map((row) =>
-                getEntryManagerRowData({
-                  entryBook,
-                  row,
-                  cache,
-                }),
-              ),
-            )
-            .flat()
-            .filter(Boolean)
-        : getEntryManagerSourceEntries(book);
-    return sortEntries(source, entryManagerState.sort, entryManagerState.direction).filter(
-      (entry) => !book || entry.book === book,
-    );
+    if (displayOrder && dom?.order?.model) {
+      return dom.order.model.rows.filter(row => row.data && (!book || row.book === book))
+        .map(({ book, data }) => ({ book, data }));
+    }
+    return sortEntries(getEntryManagerSourceEntries(book), entryManagerState.sort, entryManagerState.direction);
   };
 
   return {
@@ -234,17 +211,18 @@ const createSelectionAndPreviewHelpers = ({ dom }) => {
     );
   };
 
-  const getEntryManagerRows = () => [...(dom.order.tbody?.querySelectorAll('tr') ?? [])];
+  const getEntryManagerRows = () => dom.order.model?.rows ?? [];
 
-  const isEntryManagerRowSelected = (row) => row?.classList.contains(ROW_SELECTED_CLASS);
+  const isEntryManagerRowSelected = (row) => (row?.stwidRecord ?? row)?.selected === true;
 
   const setEntryManagerRowSelected = (row, selected) => {
     if (!row) return;
-    const counter = row.stwidSelectionCounter ?? dom.order.selection?.counter;
-    if (counter) {
-      row.stwidSelectionCounter = counter;
-      counter.setSelected(row, selected, row.classList.contains('stwid--state-filtered'));
-      row.stwidOnFilterStateChanged ??= (filtered) => counter.setFiltered(row, filtered);
+    const record = row.stwidRecord ?? row;
+    if (record.model) {
+      if (!record.model.current()) return;
+      record.model.select(record, selected);
+      row = record.row;
+      if (!row) return;
     }
     if (row.classList.contains(ROW_SELECTED_CLASS) !== selected) row.classList.toggle(ROW_SELECTED_CLASS, selected);
     const ariaSelected = selected ? 'true' : 'false';
@@ -408,11 +386,11 @@ export const initEntryManager = ({
     getScopedBookNames,
     canSaveBook: dom.order.canSaveBook,
   });
-  const getEntryManagerEntries = (book = entryManagerState.book, includeDom = false) => {
+  const getEntryManagerEntries = (book = entryManagerState.book, displayOrder = false) => {
     characterSortIndex = entryManagerState.sort === SORT.CHARACTER_FILTER
       ? createCharacterFilterIndex() : undefined;
     try {
-      return getBaseEntryManagerEntries(book, includeDom, dom);
+      return getBaseEntryManagerEntries(book, displayOrder, dom);
     } finally {
       characterSortIndex = undefined;
     }
@@ -459,8 +437,16 @@ export const initEntryManager = ({
   ]);
   let committedChangeBatch;
   registerEntryChangeHook((book, uid, entry, changedFields) => {
-    const row = dom.order.entries?.[book]?.[uid];
-    if (!row) return;
+    const model = dom.order.model;
+    if (!model?.current() || dom.order.canSaveBook(book) === false) return;
+    // A host update can arrive during the builder's time-budget yield. Do
+    // not sort a partially populated scope or consume stale entry references.
+    if (!model.render) {
+      model.changedDuringBuild = true;
+      return;
+    }
+    const record = model.get(book, uid);
+    if (!record && !entry) return;
     if (!committedChangeBatch || committedChangeBatch.tbody !== dom.order.tbody) {
       const batch = { tbody: dom.order.tbody, needsSort: false, filter: null };
       committedChangeBatch = batch;
@@ -468,25 +454,30 @@ export const initEntryManager = ({
         if (committedChangeBatch === batch) committedChangeBatch = undefined;
         if (dom.order.tbody !== batch.tbody) return;
         if (batch.needsSort) applyEntryManagerSortToDom();
+        else dom.order.refreshFind?.();
         updateEntryManagerSelectAllButton();
         dom.order.refreshSelectionCount?.();
       });
     }
-    if (!entry) {
-      dom.order.hydration?.remove(row);
-      row.stwidSelectionCounter?.remove(row);
-      row.remove();
-      delete dom.order.entries[book][uid];
-      updateEntryManagerSelectAllButton();
+    if (!entry || !record) {
+      if (record) model.remove(record);
+      else {
+        committedChangeBatch.filter ??= createEntryManagerRowFilter();
+        const added = model.add(book, uid, committedChangeBatch.filter);
+        const { selected, total } = dom.order.selection.counter.snapshot();
+        if (selected < total) model.select(added, false);
+      }
+      committedChangeBatch.needsSort = true;
       return;
     }
-    if (changedFields) row.stwidRefreshFields?.(changedFields);
-    else row.stwidRefreshPending?.();
+    if (changedFields) record.row?.stwidRefreshFields?.(changedFields);
+    else record.row?.stwidRefreshPending?.();
+    if (record.row) dom.order.memory?.restoreDrafts(record.row);
     // Reuse the same complete filter predicate as initial rendering. Script
     // filter state remains independent and is not rerun as a save side effect.
     if (!changedFields || [...changedFields].some((field) => filterFields.has(field))) {
       committedChangeBatch.filter ??= createEntryManagerRowFilter();
-      committedChangeBatch.filter(row, entry);
+      committedChangeBatch.filter(record, entry);
     }
     committedChangeBatch.needsSort ||= !changedFields || affectsEntrySort(changedFields, entryManagerState.sort);
   });
@@ -496,16 +487,10 @@ export const initEntryManager = ({
     // R14b — rows are about to move; an in-cell dropdown is positioned against
     // the cell it belongs to, so it closes rather than following it.
     closeOpenCharacterFilterDropdown();
-    const entries = getEntryManagerEntries(entryManagerState.book, true);
-    let previous = null;
-    for (const entry of entries) {
-      const row = dom.order.entries?.[entry.book]?.[entry.data.uid];
-      if (row) {
-        const next = previous ? previous.nextSibling : dom.order.tbody.firstChild;
-        if (row !== next) dom.order.tbody.insertBefore(row, next);
-        previous = row;
-      }
-    }
+    const entries = getEntryManagerEntries(entryManagerState.book);
+    dom.order.model?.sort(entries);
+    // Host adds and deletes can cross the Auto threshold in either direction.
+    void dom.order.refreshRendering?.();
     updateEntryManagerPreview(entries);
   };
 
@@ -525,6 +510,8 @@ export const initEntryManager = ({
       for (const [key, visible] of Object.entries(entryManagerState.columns)) {
         root.classList.toggle(`stwid--hide-col-${key}`, !visible);
       }
+      dom.order.model?.window?.invalidate();
+      dom.order.refreshFind?.();
     };
     // Reveal the header and its cells together, after every row has caught up.
     if (!dom.order.hydration) return apply();

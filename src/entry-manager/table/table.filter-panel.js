@@ -8,6 +8,7 @@ const DEFAULT_FILTER_SCRIPT = '{{var::entry}}';
 const SCRIPT_FILTER_BATCH_SIZE = 100;
 
 function getEntryManagerRow(dom, entryRef) {
+  if (dom.order.model) return dom.order.model.get(entryRef.book, entryRef.data.uid);
   return dom.order.entries?.[entryRef.book]?.[entryRef.data.uid] ?? null;
 }
 
@@ -132,7 +133,10 @@ function attachFilterScriptHandlers({
         const pause = checkpoint();
         if (pause) await pause;
       }
-      if (isCurrent()) showFilterError(null);
+      if (isCurrent()) {
+        dom.order.model?.flush();
+        showFilterError(null);
+      }
     } catch (error) {
       if (!isCurrent()) return;
       const msg = error instanceof Error ? error.message : String(error);

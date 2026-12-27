@@ -115,7 +115,7 @@ export function buildRecursionCheckboxRow(value, label, recursionCheckboxes) {
 }
 
 /**
- * The table's row elements, or `null` when the table is not built yet.
+ * The sorted records (including unmounted entries), or null during a rebuild.
  *
  * @param {object} entryManagerDom
  * @param {object} [options]
@@ -123,7 +123,7 @@ export function buildRecursionCheckboxRow(value, label, recursionCheckboxes) {
  *   default: an Apply that silently did nothing is worse than a toast. Off for a
  *   read that is not the user asking for anything — populating a dropdown from
  *   the current selection, say — where a toast would be noise.
- * @returns {HTMLElement[]|null}
+ * @returns {object[]|null}
  */
 export function getSafeTbodyRows(entryManagerDom, { warn = true } = {}) {
   const tbody = entryManagerDom.order?.tbody;
@@ -131,7 +131,7 @@ export function getSafeTbodyRows(entryManagerDom, { warn = true } = {}) {
     if (warn) toastr.warning('Entry Manager table is not ready yet.');
     return null;
   }
-  return [...tbody.children].filter((child) => child instanceof HTMLElement);
+  return entryManagerDom.order.model?.rows ?? [...tbody.children].filter((child) => child instanceof HTMLElement);
 }
 
 export function getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse = false } = {}) {
@@ -139,11 +139,12 @@ export function getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse
   const targets = [];
   let skippedInvalidRow = false;
   for (const rowEl of orderedRows) {
-    if (rowEl.isConnected === false) continue;
-    if (rowEl.classList.contains('stwid--state-filtered')) continue;
+    const record = rowEl.model ? rowEl : null;
+    if (record ? !record.model.current() || record.filtered :
+      rowEl.isConnected === false || rowEl.classList.contains('stwid--state-filtered')) continue;
     if (!isEntryManagerRowSelected(rowEl)) continue;
-    const bookName = rowEl.getAttribute('data-book');
-    const entryUid = rowEl.getAttribute('data-uid');
+    const bookName = record?.book ?? rowEl.getAttribute('data-book');
+    const entryUid = record?.uid ?? rowEl.getAttribute('data-uid');
     if (!bookName || entryUid === null) {
       skippedInvalidRow = true;
       continue;
@@ -153,7 +154,8 @@ export function getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse
       skippedInvalidRow = true;
       continue;
     }
-    targets.push({ tr: rowEl, bookName, uid: entryUid, entryData });
+    // Do not retain a mounted element across confirmation, saving or yielding.
+    targets.push({ record, tr: record ? null : rowEl, bookName, uid: entryUid, entryData });
   }
   if (skippedInvalidRow) {
     console.warn('STWID: skipped one or more bulk-edit rows due to missing book/entry data.');
@@ -163,16 +165,22 @@ export function getBulkTargets(rows, cache, isEntryManagerRowSelected, { reverse
 
 // Confirmation dialogs and long batches can outlive the rows they targeted.
 // A replacement table must never inherit an earlier Apply action.
-export function isBulkTargetCurrent({ tr, bookName, uid, entryData }, cache) {
-  return tr.isConnected !== false && cache[bookName]?.entries?.[uid] === entryData;
+export function isBulkTargetCurrent({ record, tr, bookName, uid, entryData }, cache) {
+  if (cache[bookName]?.entries?.[uid] !== entryData) return false;
+  if (!record) return tr.isConnected !== false;
+  return record.model.current() && record.model.get(bookName, uid) === record &&
+    record.selected && !record.filtered;
 }
 
 // Once a save is submitted, WORLDINFO_UPDATED can replace the entire entry map
 // between UI batches, even when every value is identical. Keep the strict
 // identity check for writes, but refresh surviving rows from their live values.
 function refreshTargetData(target, cache) {
-  const { tr, bookName, uid } = target;
-  if (tr.isConnected === false || tr.getAttribute('data-book') !== bookName ||
+  const { record, tr, bookName, uid } = target;
+  if (record) {
+    if (!record.model.current() || record.model.get(bookName, uid) !== record) return false;
+    target.tr = record.row;
+  } else if (tr.isConnected === false || tr.getAttribute('data-book') !== bookName ||
       tr.getAttribute('data-uid') !== uid) return false;
   const entry = cache[bookName]?.entries?.[uid];
   if (!entry) return false;
@@ -335,7 +343,8 @@ export async function applyBulkChanges({
         if (refreshTargetData(target, cache)) {
           const result = applyToTarget(target, target.index);
           if (result && typeof result.then === 'function') await result;
-          target.tr.stwidRefreshPending?.();
+          target.tr?.stwidRefreshPending?.();
+          if (target.record) target.tr = null;
         }
         if ((i + 1) % BULK_APPLY_BATCH_SIZE === 0) await maybeYieldToEventLoop(i, BULK_APPLY_BATCH_SIZE);
       }
@@ -343,6 +352,7 @@ export async function applyBulkChanges({
   });
   if (dom.order.tbody !== tbody) return;
   afterTargetsUpdate?.(targets.filter(target => refreshTargetData(target, cache)));
+  dom.order.refreshFind?.();
   dom.order.refreshSelectionCount?.();
   if (failedBooks.length === 0) applyButton.classList.remove(APPLY_DIRTY_CLASS);
 }
@@ -454,7 +464,7 @@ export async function runBulkNumericFieldApply({
       mirrorEntryFieldsToOriginalData(cache[bookName], entryData, [entryField]);
     },
     applyToTarget({ tr, entryData }) {
-      const rowInput = tr.querySelector(`[name="${rowInputName}"]`);
+      const rowInput = tr?.querySelector(`[name="${rowInputName}"]`);
       if (rowInput) rowInput.value = String(entryData[entryField]);
     },
   });

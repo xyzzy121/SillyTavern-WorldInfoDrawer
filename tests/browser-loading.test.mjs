@@ -261,22 +261,22 @@ test('collapse cancels a yielded expansion and a later expansion uses current da
   assert.deepEqual(Object.keys(book.dom.entry), ['9']);
 });
 
-test('selection and editor pins retain collapsed rows until the interaction ends', async () => {
+test('selection and editor identity survive row release, native drag retains the source until dragend', async () => {
   const { slice, runtime, listState } = await makeBooksView();
   await slice.renderBook('A', null, { entries: { 0: { uid: 0 } } });
   listState.selectFrom = 'A';
   listState.selectList = ['0'];
   await slice.updateEntryDemand();
-  const root = runtime.cache.A.dom.entry[0].root;
-  assert.ok(root.isConnected);
-  listState.selectList = [];
+  assert.equal(runtime.cache.A.dom.entry[0], undefined);
+  assert.deepEqual(listState.selectList, ['0']);
   runtime.getCurrentEditor = () => ({ name: 'A', uid: 0 });
   await slice.updateEntryDemand();
-  assert.equal(runtime.cache.A.dom.entry[0].root, root);
+  assert.equal(runtime.cache.A.dom.entry[0], undefined);
   runtime.getCurrentEditor = () => null;
   runtime.dom.books.stwidDragEntryBook = 'A';
   await slice.updateEntryDemand();
-  assert.equal(root.isConnected, true, 'native drag retains rows even after selection ends');
+  const root = runtime.cache.A.dom.entry[0].root;
+  assert.equal(root.isConnected, true);
   runtime.dom.books.stwidDragEntryBook = null;
   await slice.updateEntryDemand();
   assert.equal(root.isConnected, false);
@@ -288,7 +288,8 @@ test('an expansion superseded during a yield cannot publish stale rows into a re
   let checkpoints = 0;
   const { slice, runtime } = await makeBooksView({ checkpoint: () => ++checkpoints === 1 ? pause.promise : null });
   const original = await slice.renderBook('A', null, { entries: { 0: { uid: 0 } } });
-  const stale = slice.ensureBookRows('A', { force: true });
+  runtime.cache.A.dom.name.click();
+  const stale = slice.ensureBookRows('A');
   await turn();
   assert.equal(original.isConnected, true);
   const latest = await slice.renderBook('A', null, { entries: {} });

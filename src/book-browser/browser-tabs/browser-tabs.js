@@ -205,7 +205,7 @@ const buildIconTabBar = (runtimeState, visibilityRow, sortingRow, searchRow) => 
   for (const tabId of Settings.instance.hiddenTabs) {
     applyTabHidden(tabId, true);
   }
-  return { iconTab, applyTabHidden };
+  return { iconTab, applyTabHidden, lorebooks: tabContentsById.get(TAB_IDS.LOREBOOKS) };
 };
 
 const createDocumentClickSubscription = () => {
@@ -226,6 +226,44 @@ const createDocumentClickSubscription = () => {
         document.removeEventListener('click', handler);
         handler = null;
       }
+    },
+  };
+};
+
+const createRenderingOverride = (runtime, { iconTab, lorebooks }) => {
+  const label = document.createElement('label');
+  label.className = 'stwid--show-all-rows';
+  label.title = 'Render all entries in expanded lorebooks for browser Find until the Drawer closes';
+  const input = document.createElement('input');
+  runtime.dom.drawerShowAllRows = input;
+  input.type = 'checkbox';
+  input.autocomplete = 'off';
+  input.addEventListener('change', () => { void runtime.updateEntryDemand(); });
+  label.append(input, ' Show all rows');
+  const update = () => {
+    const target = lorebooks.hidden ? iconTab : lorebooks;
+    if (label.parentElement !== target) target.append(label);
+    label.hidden = Settings.instance.drawerRendering === 'full';
+  };
+  const reset = () => {
+    if (!input.checked) return;
+    input.checked = false;
+    void runtime.updateEntryDemand();
+  };
+  const settingsChanged = event => {
+    if (event.detail !== 'drawer') return;
+    update();
+    void runtime.updateEntryDemand();
+  };
+  window.addEventListener('stwid-rendering-change', settingsChanged);
+  update();
+  return {
+    update,
+    reset,
+    cleanup: () => {
+      window.removeEventListener('stwid-rendering-change', settingsChanged);
+      delete runtime.dom.drawerShowAllRows;
+      label.remove();
     },
   };
 };
@@ -251,6 +289,7 @@ const createFilterBarSlice = ({
   const documentClickSubscription = createDocumentClickSubscription();
   let applyTabHidden = null;
   let primaryControl = null;
+  let renderingOverride = null;
   let searchControls = null;
   const setupFilter = (bookListContainer) => {
     searchControls?.cleanup();
@@ -273,6 +312,8 @@ const createFilterBarSlice = ({
       const onDocClickCloseMenu = visibilitySlice.setupVisibilitySection(visibilityRow);
       documentClickSubscription.set(onDocClickCloseMenu);
       filter.append(builtTabBar.iconTab);
+      renderingOverride?.cleanup();
+      renderingOverride = createRenderingOverride(runtime, builtTabBar);
       primaryControl?.cleanup();
       if (runtime.primaryLorebooks) {
         primaryControl = setupPrimaryVisibility({
@@ -305,18 +346,22 @@ const createFilterBarSlice = ({
       applyTabHidden?.(tabId, hiddenTabs.includes(tabId));
     }
     primaryControl?.update();
+    renderingOverride?.update();
   };
 
   return {
     cleanup: () => {
       primaryControl?.cleanup();
       primaryControl = null;
+      renderingOverride?.cleanup();
+      renderingOverride = null;
       searchControls?.cleanup();
       searchControls = null;
       documentClickSubscription.cleanup();
       applyTabHidden = null;
     },
     applyHiddenTabs,
+    resetDrawerRendering: () => renderingOverride?.reset(),
     refreshSearchFilter: (bookNames) => searchControls?.refreshSearchFilter(bookNames) ?? Promise.resolve(false),
     invalidateSearchFilter: () => searchControls?.invalidateSearchFilter(),
     releaseSearchRows: (world) => searchControls?.releaseSearchRows(world),

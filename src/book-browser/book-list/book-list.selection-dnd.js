@@ -248,6 +248,7 @@ const createEntryTransferHandlers = ({
       return;
     }
     const sourceBookName = listPanelState.selectFrom;
+    const selectedUids = [...listPanelState.selectList];
     if (sourceBookName === targetBookName && !isCopy) {
       selectEnd();
       return;
@@ -268,7 +269,7 @@ const createEntryTransferHandlers = ({
       const result = await transferSelectedEntries(
         srcBook,
         dstBook,
-        listPanelState.selectList,
+        selectedUids,
         isCopy,
         transferWatch.hasConcurrentBookUpdate,
         runtime,

@@ -6,7 +6,7 @@ import { seedFixtures, openDrawer, book, readBook, reloadHost, assertRuntimeErro
 const NAME = 'Performance QA — deferred rows';
 const COUNT = 1000;
 const manager = page => page.locator('.stwid--editor > .stwid--entry-manager');
-const rows = page => manager(page).locator('.stwid--order-table tbody > tr');
+const rows = page => manager(page).locator('.stwid--order-table tbody > tr[data-uid]');
 async function extensionRoot(page) {
   return page.evaluate(() => {
     const root = document.querySelector('.stwid--body[data-extension-src]').dataset.extensionSrc.split('/src/')[0];
@@ -23,7 +23,9 @@ async function openManager(page) {
   await book(page, NAME).getByLabel('Book menu', { exact: true }).click();
   await page.locator('.stwid--blocker .stwid--entry-manager').click();
   await expect(manager(page)).toBeVisible();
-  await expect(rows(page)).toHaveCount(COUNT);
+  await expect(manager(page).locator('tbody')).toHaveClass(/stwid--windowed/);
+  await expect(rows(page).first()).toBeVisible();
+  expect(await rows(page).count()).toBeLessThan(80);
 }
 
 test.beforeEach(async ({ page }, info) => {
@@ -107,19 +109,93 @@ test('collapsed books search cached data, accept updates, and navigate to UID ze
   expect(await jump(page, 'missing')).toBe(false);
 });
 
-test('selection pins a collapsed book until selection ends', async ({ page }) => {
+test('direct jumps reach distant entries and leave filtered targets out of the list', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const root = book(page, NAME);
+  const entry = uid => root.locator(`.stwid--entry[data-uid="${uid}"]`);
+  const comment = page.locator('.stwid--editor textarea[name="comment"]');
+  const requests = [];
+  page.on('request', request => {
+    if (/\/api\/worldinfo\/(get|edit)$/.test(request.url())) requests.push(request.url());
+  });
+  expect(await jump(page, 999)).toBe(true);
+  await expect(comment).toHaveValue('Deferred 0999');
+  await expect(entry(999)).toHaveClass(/stwid--state-active/);
+  await expect(entry(999)).toBeInViewport();
+  await expect(entry(0)).toHaveCount(0);
+  expect(await jump(page, 0)).toBe(true);
+  await expect(entry(0)).toBeInViewport();
+  await expect(entry(999)).toHaveCount(0);
+  await page.locator('.stwid--list [role=tab][data-tab-id="search"]').click();
+  await page.locator('.stwid--search-entries input').check();
+  const search = page.getByRole('searchbox', { name: 'Search books', exact: true });
+  await search.fill('deferred-key-999');
+  await expect(entry(0)).toHaveCount(0);
+  await expect(entry(999)).toBeAttached();
+  const scroller = page.locator('.stwid--list .stwid--books');
+  const position = await scroller.evaluate(el => el.scrollTop);
+  expect(await jump(page, 500)).toBe(true);
+  await expect(comment).toHaveValue('Deferred 0500');
+  await expect(entry(500)).toHaveCount(0);
+  await expect(search).toHaveValue('deferred-key-999');
+  expect(await scroller.evaluate(el => el.scrollTop)).toBe(position);
+  expect(requests).toEqual([]);
+});
+
+test('mobile Back returns to the last direct jump with independent Drawer and Manager rendering settings', async ({ page }) => {
+  const root = book(page, NAME);
+  const setMode = (view, mode) => page.locator(`#stwid-${view}-rendering`).evaluate((select, value) => {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }, mode);
+  const comment = page.locator('.stwid--editor textarea[name="comment"]');
+  const back = page.locator('.stwid--mobile-back-btn');
+  await setMode('manager', 'auto');
+  for (const mode of ['auto', 'full']) {
+    await setMode('drawer', mode);
+    expect(await jump(page, 0)).toBe(true);
+    await expect(comment).toHaveValue('Deferred 0000');
+    expect(await jump(page, 999)).toBe(true);
+    await expect(comment).toHaveValue('Deferred 0999');
+    await back.click();
+    await expect(root.locator('.stwid--entry[data-uid="999"]')).toBeInViewport();
+    if (mode === 'auto') await expect(root.locator('.stwid--entry[data-uid="0"]')).toHaveCount(0);
+    else await expect(root.locator('.stwid--entry[data-uid]')).toHaveCount(COUNT);
+  }
+  await openManager(page);
+  await setMode('manager', 'full');
+  await expect(rows(page)).toHaveCount(COUNT);
+  // The profile outlives the page. Do not leave either renderer in Full
+  // mode for the next test while the host's save is still debounced.
+  const restored = page.waitForResponse(response => {
+    if (!response.ok() || !response.url().endsWith('/api/settings/save')) return false;
+    const settings = response.request().postDataJSON()?.extension_settings?.worldInfoDrawer;
+    return settings?.managerRendering === 'auto' && settings?.drawerRendering === 'auto';
+  });
+  await setMode('drawer', 'auto');
+  await expect(rows(page)).toHaveCount(COUNT);
+  await setMode('manager', 'auto');
+  await expect(manager(page).locator('tbody')).toHaveClass(/stwid--windowed/);
+  await back.click();
+  await expect(root.locator('.stwid--entry[data-uid]')).not.toHaveCount(COUNT);
+  await restored;
+  await reloadHost(page);
+  await expect(page.locator('#stwid-manager-rendering')).toHaveValue('auto');
+  await expect(page.locator('#stwid-drawer-rendering')).toHaveValue('auto');
+});
+
+test('collapse releases selected rows and remount restores their logical selection', async ({ page }) => {
   const root = book(page, NAME);
   const title = root.locator('.stwid--head > .stwid--title');
   await title.click();
-  await expect(root.locator('.stwid--entry[data-uid]')).toHaveCount(COUNT);
   const first = root.locator('.stwid--entry[data-uid="0"]');
   await first.locator('.stwid--selector').click();
   await root.locator('.stwid--entry[data-uid="3"] .stwid--selector').click({ modifiers: ['Shift'] });
   await expect(root.locator('.stwid--entry.stwid--state-selected')).toHaveCount(4);
   await title.click();
-  await expect(root.locator('.stwid--entry[data-uid]')).toHaveCount(COUNT);
-  await expect(first).toHaveClass(/stwid--state-selected/);
+  await expect(root.locator('.stwid--entry[data-uid]')).toHaveCount(0);
   await title.click();
+  await expect(first).toHaveClass(/stwid--state-selected/);
   for (let uid = 0; uid < 4; uid++) {
     await root.locator(`.stwid--entry[data-uid="${uid}"] .stwid--selector`).click();
   }
@@ -147,10 +223,11 @@ test('manager controls scale with viewport while bulk actions include untouched 
   const positionLabel = await position.locator('option[value="1"]').textContent();
   await position.getByLabel('Apply selected position to all selected entries', { exact: true }).click();
   await expect.poll(async () => (await readBook(page, NAME)).entries[COUNT - 1].position).toBe(1);
-  await expect(rows(page).last().locator('[data-col="position"]')).toHaveText(positionLabel);
-  await rows(page).last().scrollIntoViewIfNeeded();
-  await expect.poll(() => rows(page).last().locator('input, select').count()).toBeGreaterThan(0);
-  await expect(rows(page).last().locator('select[name="position"]')).toHaveValue('1');
+  await manager(page).evaluate(root => { root.scrollTop = root.scrollHeight; });
+  const last = manager(page).locator('tbody > tr[data-uid="999"]');
+  await expect(last.locator('select[name="position"]')).toHaveValue('1');
+  await expect(last.locator('select[name="position"] option:checked')).toHaveText(positionLabel);
+  expect(await rows(page).count()).toBeLessThan(80);
   await manager(page).evaluate(root => { root.scrollTop = 0; });
   await probability.locator('input[type="number"]').fill('43');
   await probability.getByLabel('Apply this probability to all selected entries', { exact: true }).click();
@@ -183,9 +260,76 @@ test('manager controls scale with viewport while bulk actions include untouched 
   await expect(page.locator('.stwid--list')).toBeVisible();
 });
 
+test('manager Find traverses logical matches, preserves selection and resets temporary Full on close', async ({ page }) => {
+  await openManager(page);
+  const view = manager(page);
+  const first = view.locator('tr[data-uid="0"]');
+  await first.locator('.stwid--order-select').click();
+  await expect(first).toHaveAttribute('aria-selected', 'false');
+  // Both arrows are unnamed buttons in the same cell. Escape must remount
+  // the original entry and restore the second button after a distant jump.
+  const down = first.getByRole('button', { name: /^Move down\./ });
+  await down.focus();
+  await expect(down).toBeFocused();
+  await page.keyboard.press('Control+Shift+f');
+  const field = view.getByRole('searchbox', { name: 'Find in matching entries' });
+  await field.fill('UID:999');
+  const result = view.locator('.stwid--find-match');
+  await expect(result).toHaveAttribute('data-uid', '999');
+  await expect(result).toHaveAttribute('aria-rowindex', '1001');
+  await expect(result).toBeInViewport();
+  await expect(first).toHaveCount(0);
+  await field.fill('Deferred 099');
+  await expect(view.locator('.stwid--manager-find output')).toHaveText('1 / 10');
+  await field.press('Shift+Enter');
+  await expect(result).toHaveAttribute('data-uid', '999');
+  await field.press('Enter');
+  await expect(result).toHaveAttribute('data-uid', '990');
+  await field.fill('uid:0');
+  await expect(first).toHaveAttribute('aria-selected', 'false');
+  await field.fill('uid:999');
+  await expect(first).toHaveCount(0);
+  await field.press('Escape');
+  await expect(field).toBeHidden();
+  await expect(down).toBeFocused();
+  await expect(down).toBeInViewport();
+  const override = view.getByLabel('Show all rows');
+  await override.check();
+  await expect(rows(page)).toHaveCount(COUNT);
+  await expect(first).toHaveAttribute('aria-selected', 'false');
+  await page.locator('.stwid--mobile-back-btn').click();
+  await openManager(page);
+  await expect(override).not.toBeChecked();
+});
+
+test('manager holds a focused draft across fast scrolling, then releases distant controls', async ({ page }) => {
+  await page.evaluate(() => Object.defineProperty(Element.prototype, 'moveBefore', { value: undefined }));
+  await openManager(page);
+  const view = manager(page);
+  const row = view.locator('tr[data-uid="3"]');
+  const order = row.locator('input[name="order"]');
+  await order.fill('1122');
+  for (const n of [0.25, 0.5, 0.75, 1]) {
+    await view.evaluate((root, n) => { root.scrollTop = n * root.scrollHeight; }, n);
+    await page.waitForTimeout(300);
+    await expect(order).toBeFocused();
+    await expect(order).toHaveValue('1122');
+    expect(await rows(page).count()).toBeLessThan(80);
+    expect(await rows(page).locator('input,select,textarea').count()).toBeLessThan(500);
+  }
+  await expect(view.locator('tr[data-uid="999"]')).toBeAttached();
+  expect((await readBook(page, NAME)).entries[3].order).toBe(3);
+  await order.blur();
+  await expect.poll(async () => (await readBook(page, NAME)).entries[3].order).toBe(1122);
+  await expect(row).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(view.locator('tr[data-uid="999"]')).toBeInViewport();
+});
+
 test('manager first interaction hydrates controls without losing a click or keyboard edit', async ({ page }) => {
   await openManager(page);
   await expect.poll(() => page.evaluate(() => window.stwidSuppressedObserver)).toBe(true);
+  await manager(page).evaluate(root => { root.scrollTop = root.scrollHeight; });
   const last = rows(page).filter({ has: page.locator('[data-col="entry"] .stwid--comment', { hasText: 'Deferred 0999' }) });
   await expect(last.locator('[data-col="order"]')).toHaveAttribute('data-stwid-pending', '');
   await last.locator('[data-col="order"]').focus();
@@ -200,11 +344,12 @@ test('manager first interaction hydrates controls without losing a click or keyb
   const grip = pendingDrag;
   await expect(pendingDrag).toHaveAttribute('data-stwid-pending', '');
   await expect(grip).toHaveClass(/stwid--sortable-handle/);
-  const beforeDrag = await rows(page).evaluateAll(nodes => nodes.map(node => node.dataset.uid));
+  const tail = () => rows(page).evaluateAll(nodes => nodes.map(node => node.dataset.uid).filter(uid => Number(uid) >= 995));
+  const beforeDrag = await tail();
   await grip.click();
   // The grip is a drag target. A click must not replay a deferred up/down button.
   await page.waitForTimeout(300);
-  expect(await rows(page).evaluateAll(nodes => nodes.map(node => node.dataset.uid))).toEqual(beforeDrag);
+  expect(await tail()).toEqual(beforeDrag);
   await expect(pendingDrag).toHaveAttribute('data-stwid-pending', '');
   await neighbor.locator('[data-col="drag"]').scrollIntoViewIfNeeded();
   const gripBox = await grip.boundingBox();
@@ -220,8 +365,8 @@ test('manager first interaction hydrates controls without losing a click or keyb
   await reorderConfirmation.locator('.popup-button-ok').click();
   const afterDrag = beforeDrag.filter(uid => uid !== '996');
   afterDrag.splice(afterDrag.indexOf('995'), 0, '996');
-  await expect.poll(async () => rows(page).evaluateAll(nodes => nodes.map(node => node.dataset.uid))).toEqual(afterDrag);
-  await expect.poll(async () => (await readBook(page, NAME)).entries[996].extensions.display_index).toBe(afterDrag.indexOf('996'));
+  await expect.poll(tail).toEqual(afterDrag);
+  await expect.poll(async () => (await readBook(page, NAME)).entries[996].extensions.display_index).toBe(995);
   const keyboardRow = rows(page).filter({ has: page.locator('[data-col="entry"] .stwid--comment', { hasText: 'Deferred 0998' }) });
   await expect(keyboardRow.locator('[data-col="enabled"]')).toHaveAttribute('data-stwid-pending', '');
   await keyboardRow.evaluate((row) => {

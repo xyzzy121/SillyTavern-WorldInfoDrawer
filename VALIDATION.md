@@ -1,5 +1,48 @@
 # WorldInfoDrawer validation
 
+## December 27, 2026 — large lists and direct entry navigation
+
+Tested the virtualization changes against the `c74a072` checkout with Hide
+Primary Lorebooks `e276599`. The browser checks used synthetic data on isolated
+SillyTavern 1.20.1 profiles, Playwright 1.64.0, Chromium and WebKit. The mobile
+viewports are emulated. No personal lorebooks or model providers were used.
+
+- Node 26.2.0 passed 246 Drawer tests and 6 companion tests. From each checkout
+  run `node --experimental-vm-modules --test tests/*.test.mjs`.
+- All 218 distinct cases in the [browser suite](tests/mobile/README.md) have
+  passing results across the main run and focused rechecks, 109 per engine.
+  The first pass had 211 of 212 successes. A row click could be lost when an
+  inline save replaced the entry map during editor construction. A click now
+  gets one retry while the same book and navigation still own the request.
+  Both engines passed the repeated switch and editor sequence.
+- Focused checks added six cases across the two engines. The settings test
+  waits for the host's debounced save and checks Auto after reload. The
+  variable-height test measures the scroll anchor. The multi-book test
+  withholds intersection callbacks and requires a destination row within
+  two animation frames of each large scroll. Both engines passed each check.
+- A separate persistence check selected hidden primary lorebooks in the
+  character, additional character, chat and persona menus. It verified stored
+  data and reopened all four menus after a reload.
+
+**Entry Manager** uses the complete logical scope for offscreen selections,
+bulk writes, filters, custom order and UID remaps. The 1,000-entry fixtures
+check the last UID by identity, drag across the mounted range, renumber
+overlapping IDs and verify changes by reading back the book. Other checks
+cover crossing the Auto threshold in both directions, editing before deferred
+controls appear, retaining a focused draft while scrolling and restoring a
+specific button on Escape. Growing a row above the viewport by 125 pixels
+preserved the current row's position within 3 pixels and retained horizontal
+scroll in both engines.
+
+**Expanded books and navigation** have checks for combined demand, hidden
+search matches, Shift-selection across evicted rows, host updates, collapse,
+temporary Full mode and mobile Back. Tests also cover UID zero, a superseding
+jump, a deleted editor owner, draft protection, clean-editor reuse and hidden
+primary entries. A hidden direct jump must leave the filtered list intact.
+
+See [performance measurements](PERFORMANCE.md) for the timing methodology and
+the cost of returning to rows that have been released.
+
 ## December 24, 2026 — shared primary lorebook visibility
 
 The control build was Drawer `1b03834` with the six loading changes and

@@ -32,7 +32,12 @@ class Element {
     return Promise.all((this.listeners.get(type) ?? []).map((handler) => handler(event)));
   }
   click() { return this.dispatch('click'); }
-  cloneNode() { return new Element(this.tagName); }
+  cloneNode(deep) {
+    const copy = new Element(this.tagName);
+    copy.attributes = new Map(this.attributes);
+    if (deep) copy.append(...this.children.map(child => child.cloneNode(true)));
+    return copy;
+  }
 }
 
 async function loadModule(path, imports, globals = {}) {
@@ -133,6 +138,43 @@ for (const fails of [false, true]) {
     assert.equal(errors, Number(fails));
   });
 }
+
+test('an evicted switch cannot submit twice and a rejected save restores its remounted control', async () => {
+  const save = Promise.withResolvers();
+  let submissions = 0;
+  const api = await loadModule('../src/book-browser/book-list/book-list.world-entry.js', {
+    '../../shared/original-data.js': { mirrorEntryFieldsToOriginalData() {} },
+    '../../shared/entry-navigation.js': { beginEntryNavigation() {} },
+    '../../shared/entry-toggle-a11y.js': toggleA11y,
+  }, {
+    document: { createElement: tag => new Element(tag), querySelector: () => new Element() },
+    toastr: { error() {} },
+  });
+  const entry = { uid: 0, key: [], comment: 'Entry zero', disable: false };
+  const world = { entries: { 0: entry }, dom: { entry: {} } };
+  api.setWorldEntryContext({
+    cache: { A: world },
+    enqueueEntryStateSave: () => { submissions++; return save.promise; },
+  });
+  const mount = () => api.renderEntry(entry, 'A', null, { attach: false });
+  const old = mount();
+  const previous = world.dom.entry[0].isEnabled;
+  const started = previous.click();
+  delete world.dom.entry[0];
+  assert.equal(await old.stwidOpenEntry(), false);
+  mount();
+  const current = world.dom.entry[0].isEnabled;
+  assert.notEqual(previous, current);
+  assert.equal(current.getAttribute('aria-checked'), 'false');
+  await current.click();
+  assert.equal(submissions, 1);
+  save.reject(new Error('rejected'));
+  await started;
+  assert.equal(entry.disable, false);
+  assert.equal(current.getAttribute('aria-checked'), 'true');
+  await previous.click();
+  assert.equal(submissions, 1, 'old control cannot submit after its replacement');
+});
 
 test('bulk enabled changes synchronize mounted Browser switches while leaving lazy rows unmounted', async () => {
   let runApply;

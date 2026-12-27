@@ -63,6 +63,48 @@ const syncOptions = (cache, data) => ({
   shouldAutoRefreshEditor: () => false,
 });
 
+test('an offscreen editor refreshes once after the entire host payload is committed', async () => {
+  const { syncBookEntriesAndDom } = await makeHandler();
+  const cache = { A: makeBook() };
+  cache.A.dom.entry = {};
+  cache.A.rowRender = { revision: 0, status: 'windowed' };
+  const entries = { 0: { uid: 0, comment: 'new', key: ['updated'] }, 1: { uid: 1 } };
+  const options = syncOptions(cache, { entries, metadata: { version: 2 } });
+  options.shouldAutoRefreshEditor = () => true;
+  const calls = [];
+  options.editorPanelApi.refreshCurrentEditor = (name, uid) => {
+    calls.push([name, uid]);
+    assert.deepEqual(cache.A.entries[0], entries[0]);
+    assert.equal(cache.A.entries[1].uid, 1);
+    assert.equal(cache.A.metadata.version, 2);
+  };
+  await syncBookEntriesAndDom(options);
+  assert.deepEqual(calls, [['A', '0']]);
+  assert.deepEqual(cache.A.dom.entry, {});
+});
+
+test('sibling and book metadata changes refresh a clean offscreen editor once per actual change', async () => {
+  const { syncBookEntriesAndDom } = await makeHandler();
+  const cache = { A: makeBook() };
+  cache.A.dom.entry = {};
+  cache.A.rowRender = { revision: 0, status: 'windowed' };
+  const data = { entries: { ...cache.A.entries, 1: { uid: 1 } }, metadata: {}, ...cache.A.extras };
+  const options = syncOptions(cache, data);
+  const refreshed = [];
+  options.shouldAutoRefreshEditor = () => true;
+  options.editorPanelApi.refreshCurrentEditor = () => refreshed.push(cache.A.rowRender.revision);
+  await syncBookEntriesAndDom(options);
+  await syncBookEntriesAndDom(options);
+  data.entries[1].comment = 'changed';
+  await syncBookEntriesAndDom(options);
+  data.metadata.version = 2;
+  await syncBookEntriesAndDom(options);
+  options.shouldAutoRefreshEditor = () => false;
+  delete data.entries[1];
+  await syncBookEntriesAndDom(options);
+  assert.deepEqual(refreshed, [1, 3, 4]);
+});
+
 test('missing book reads that settle after teardown cannot render or start another read', async () => {
   const { renderMissingBooks } = await makeHandler();
   const read = createDeferred();
@@ -212,9 +254,10 @@ test('deleting the final expanded book updates collapse-all once after structura
   const handler = await makeHandler({ names: ['A'] });
   const cache = { A: makeBook(), deleted: makeBook() };
   let updates = 0;
+  let cleared = 0;
   const api = handler.initWIUpdateHandler({
-    cache, getCurrentEditor: () => null, setCurrentEditor() {},
-    getEditorPanelApi: () => null, getRefreshBookSourceLinks: () => null,
+    cache, getCurrentEditor: () => ({ name: 'deleted', uid: 0 }), setCurrentEditor() {},
+    getEditorPanelApi: () => ({ clearDeletedEditor: () => cleared++ }), getRefreshBookSourceLinks: () => null,
     getListPanelApi: () => ({
       updateCollapseAllToggle() {
         updates++;
@@ -226,6 +269,7 @@ test('deleting the final expanded book updates collapse-all once after structura
   assert.equal(updates, 1);
   await api.updateWIChange();
   assert.equal(updates, 1, 'Data-only reconciliation does not redo the structural control update');
+  assert.equal(cleared, 1);
   api.cleanup();
 });
 

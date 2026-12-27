@@ -295,12 +295,11 @@ const renderEntryEditorDom = ({
 }) => {
   clearEditor({ resetCurrent: false });
   clearEntryHighlights();
-  entryRowDom.classList.add(ACTIVE_STATE_CLASS);
+  entryRowDom?.classList.add(ACTIVE_STATE_CLASS);
   appendUnfocusButton();
   dom.drawer.body?.classList?.add(MOBILE_PANEL_OPEN_CLASS);
   if (header) dom.editor.append(header);
   dom.editor.append(entryEditorDom);
-  return entryRowDom;
 };
 
 const fetchEntryHeaderElement = async (renderTemplateAsync, isTokenCurrent) => {
@@ -431,18 +430,18 @@ const createDirtyTracker = ({ dom }) => {
   };
 };
 
-const createEditorClearer = ({ dom, resetEditorOwnership }) => {
-  let activeEntryDom = null;
-
+const createEditorClearer = ({ dom, cache, getCurrentEditorKey, resetEditorOwnership }) => {
   const clearEntryHighlights = () => {
-    if (activeEntryDom) {
-      activeEntryDom.classList.remove(ACTIVE_STATE_CLASS);
-      activeEntryDom = null;
-    }
+    const key = getCurrentEditorKey();
+    if (!key) return;
+    const book = cache?.[key.name];
+    book?.dom?.entry?.[key.uid]?.root?.classList.remove(ACTIVE_STATE_CLASS);
+    book?.dom?.root?.classList.remove('stwid--book-active');
   };
 
   const clearEditor = ({ resetCurrent = true } = {}) => {
     cancelEntryNavigation();
+    clearEntryHighlights();
     // Removing an ancestor does not trigger each popup's immediate-parent
     // observer. Close owned menus before detaching their document listeners.
     closeOpenMultiselectDropdownMenus(null, dom.editor);
@@ -481,11 +480,7 @@ const createEditorClearer = ({ dom, resetEditorOwnership }) => {
     }
   };
 
-  const setActiveEntryDom = (entryRowDom) => {
-    activeEntryDom = entryRowDom;
-  };
-
-  return { clearEntryHighlights, clearEditor, setActiveEntryDom };
+  return { clearEntryHighlights, clearEditor };
 };
 
 export const initEditorPanel = ({
@@ -521,6 +516,7 @@ export const initEditorPanel = ({
   };
 
   const resetEditorOwnership = () => {
+    clearEntryHighlights();
     forgetMountedEditor();
     resetEditorOwnershipState({
       setCurrentEditor,
@@ -529,8 +525,8 @@ export const initEditorPanel = ({
     });
   };
 
-  const { clearEntryHighlights, clearEditor, setActiveEntryDom } = createEditorClearer({
-    dom,
+  const { clearEntryHighlights, clearEditor } = createEditorClearer({
+    dom, cache, getCurrentEditorKey,
     resetEditorOwnership,
   });
 
@@ -549,7 +545,7 @@ export const initEditorPanel = ({
     if (!document.contains(currentEntryEditorDom) || !dom.editor.contains(currentEntryEditorDom)
       || (editorLayoutMedia?.matches ?? false) !== openEditorIsMobileLayout) return false;
     if (book !== source.book || book.entries !== source.entries || book.rowRender?.revision !== source.revision
-      || !source.row.isConnected || book.dom?.entry?.[uid]?.root !== source.row) return false;
+      || !book.entries[uid]) return false;
 
     // Saving the editor writes the entire host payload. A sibling can change
     // in place before its save event replaces the cache and bumps the revision.
@@ -645,14 +641,17 @@ export const initEditorPanel = ({
 
   const renderEntryEditor = async ({ entry, entryDom: entryRowDom, name, isTokenCurrent, navigation }) => {
     if (getIsEditorDirty()) return false;
-    const isCurrent = () => navigation.isCurrent() && (isTokenCurrent?.() ?? true) && !getIsEditorDirty();
+    const book = cache?.[name];
+    const entries = book?.entries;
+    const revision = book?.rowRender?.revision;
+    const uid = entry.uid;
+    const isCurrent = () => navigation.isCurrent() && (isTokenCurrent?.() ?? true) && !getIsEditorDirty() &&
+      (!cache || (book && cache[name] === book && entries === book.entries &&
+        entries[uid] === entry && revision === book.rowRender?.revision));
     if (!prepareToOpenEntryEditor({ getSelectFrom, isTokenCurrent: isCurrent, selectEnd })) return false;
     preserveEntryNavigation(closeCompetingPanels);
     const header = await fetchEntryHeaderElement(renderTemplateAsync, isCurrent);
     if (!isCurrent()) return false;
-    const book = cache?.[name];
-    const entries = book?.entries;
-    const revision = book?.rowRender?.revision;
     const editor = await buildEntryEditDom({
       buildSavePayload,
       getWorldEntry,
@@ -664,17 +663,18 @@ export const initEditorPanel = ({
     const { entryEditorDom, payloadEntry } = editor;
     applyMobileHeaderLayout(entryEditorDom);
     appendFocusButton(entryEditorDom);
-    preserveEntryNavigation(() => setActiveEntryDom(
+    preserveEntryNavigation(() =>
       renderEntryEditorDom({
         appendUnfocusButton,
         clearEditor,
         clearEntryHighlights,
         dom,
         entryEditorDom,
-        entryRowDom,
+        entryRowDom: book?.dom?.entry?.[uid]?.root ?? entryRowDom,
         header,
       }),
-    ));
+    );
+    book?.dom?.root?.classList.add('stwid--book-active');
     wireAmsDrawerSection(entryEditorDom);
     fixTextpoleHeights(entryEditorDom);
     setCurrentEditor({ name, uid: entry.uid });
@@ -686,12 +686,14 @@ export const initEditorPanel = ({
     // explicit navigation settles, and only while this editor still owns the panel.
     currentEntryEditorDom = entryEditorDom;
     currentEditorSource = {
-      book, entries, revision, row: entryRowDom, payload: editor.payload,
+      book, entries, revision, payload: editor.payload,
       originalEntry: editor.originalEntry, mountedEntry: JSON.stringify(payloadEntry),
     };
     reopenCurrentEditor = () => {
       if (hasPendingEntryNavigation() || currentEntryEditorDom !== entryEditorDom || !document.contains(entryEditorDom)) return;
-      return openEntryEditor({ entry, entryDom: entryRowDom, name, isTokenCurrent: () => currentEntryEditorDom === entryEditorDom });
+      const live = cache ? cache[name]?.entries?.[uid] : entry;
+      if (!live || getIsEditorDirty()) return false;
+      return openEntryEditor({ entry: live, name, isTokenCurrent: () => currentEntryEditorDom === entryEditorDom });
     };
     openEditorIsMobileLayout = editorLayoutMedia?.matches ?? false;
     return true;
@@ -738,12 +740,20 @@ export const initEditorPanel = ({
   return {
     cleanup: cleanupEditorPanel,
     clearEditor,
+    // Deletion invalidates the old owner, but an in-flight request for a
+    // different entry can still complete against its own live cache checks.
+    clearDeletedEditor: () => preserveEntryNavigation(clearEditor),
     clearEntryHighlights,
     hideActivationSettings,
     showActivationSettings,
     toggleActivationSettings,
     resetEditorState,
     openEntryEditor,
+    refreshCurrentEditor(name, uid) {
+      const key = getCurrentEditorKey();
+      if (key?.name !== name || String(key.uid) !== String(uid)) return false;
+      return reopenCurrentEditor?.();
+    },
     canReuseEditor,
     isDirty,
     markClean,

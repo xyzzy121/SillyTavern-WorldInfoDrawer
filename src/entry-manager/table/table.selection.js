@@ -1,4 +1,4 @@
-/** Per-render counters; row identities never outlive their table. */
+/** Count logical records for one table scope, independent of row mounting. */
 export function createSelectionCounter() {
   const rows = new WeakMap();
   let total = 0;

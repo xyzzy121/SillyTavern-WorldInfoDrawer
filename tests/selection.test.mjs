@@ -14,13 +14,21 @@ await module.link(() => new vm.SyntheticModule(['mirrorEntryFieldsToOriginalData
 await module.evaluate();
 const { selectEntryRange, setWorldEntryContext } = module.namespace;
 
-test('range selection preserves DOM order, existing selections, UID zero, and overlap', () => {
+const logicalBook = (rows, mounted = rows) => {
+  const order = rows.map(row => row.dataset.uid);
+  return {
+    rowRender: { order, positions: new Map(order.map((uid, i) => [uid, i])) },
+    dom: { entry: Object.fromEntries(mounted.map(root => [root.dataset.uid, { root }])) },
+  };
+};
+
+test('range selection preserves logical order, existing selections, UID zero, and overlap', () => {
   const rows = Array.from({ length: 6 }, (_, uid) => ({ dataset: { uid: String(uid) } }));
   const selectedRows = [];
   const context = { selectList: ['5'], selectAdd: (row) => selectedRows.push(row) };
   setWorldEntryContext(context);
-  selectEntryRange(rows[3], rows[0], { children: rows });
-  selectEntryRange(rows[2], rows[5], { children: rows });
+  selectEntryRange('3', '0', logicalBook(rows));
+  selectEntryRange('2', '5', logicalBook(rows));
   assert.deepEqual(context.selectList, ['5', '0', '1', '2', '3', '4']);
   assert.deepEqual(selectedRows, [rows[0], rows[1], rows[2], rows[3], rows[4]]);
 });
@@ -31,19 +39,72 @@ test('large range avoids repeated linear membership checks', () => {
   selectList.includes = () => { throw new Error('linear membership check'); };
   let added = 0;
   setWorldEntryContext({ selectList, selectAdd: () => { added += 1; } });
-  selectEntryRange(rows[0], rows.at(-1), { children: rows });
+  selectEntryRange('0', '9999', logicalBook(rows, rows.slice(-3)));
   assert.equal(selectList.length, 10000);
-  assert.equal(added, 9999);
+  assert.equal(added, 3, 'only currently mounted rows get UI updates');
   assert.equal(selectList.at(-1), '9999');
 });
 
-test('a detached range anchor leaves the selection untouched', () => {
+test('a deleted range anchor leaves the selection untouched', () => {
   const row = { dataset: { uid: '1' } };
   const context = { selectList: [], selectAdd: () => assert.fail('must not select') };
   setWorldEntryContext(context);
-  selectEntryRange({}, row, { children: [row] });
+  selectEntryRange('42', '1', logicalBook([row]));
   assert.deepEqual(context.selectList, []);
 });
+
+for (const copy of [false, true]) {
+  test(`a ${copy ? 'copy' : 'partial move'} preserves the logical target list across offscreen changes`, async () => {
+    const state = { selectFrom: 'A', selectList: ['0', '500', '999'], selectLast: '999' };
+    const source = await readFile(new URL('../src/book-browser/book-list/book-list.selection-dnd.js', import.meta.url), 'utf8');
+    const warnings = [];
+    const realm = vm.createContext({
+      structuredClone, console,
+      SillyTavern: { getContext: () => ({}) },
+      toastr: { warning: text => warnings.push(text), error: assert.fail },
+    });
+    const dnd = new vm.SourceTextModule(source, { context: realm });
+    await dnd.link(() => new vm.SyntheticModule(['resetSelectionMemory', 'maybeYieldToEventLoop'], function () {
+      this.setExport('resetSelectionMemory', () => { state.selectList = null; });
+      this.setExport('maybeYieldToEventLoop', () => Promise.resolve());
+    }, { context: realm }));
+    await dnd.evaluate();
+    const books = {
+      A: { entries: Object.fromEntries([0, 7, 500, 999].map(uid => [uid, { uid, comment: String(uid) }])) },
+      B: { entries: {} },
+    };
+    const saves = [];
+    const runtime = {
+      dom: { books: { classList: { remove() {} }, querySelectorAll: () => [] } },
+      loadWorldInfo: async name => books[name],
+      createWorldInfoEntry(_, book) {
+        const uid = Object.keys(book.entries).length;
+        return book.entries[uid] = { uid };
+      },
+      deleteWorldInfoEntry(book, uid) {
+        if (uid === '500') return false;
+        return delete book.entries[uid];
+      },
+      saveWorldInfo: async name => { saves.push(name); },
+      updateWIChange() {},
+    };
+    const slice = dnd.namespace.createSelectionDnDSlice({ runtime, listPanelState: state });
+    const dropped = slice.onBookDropTargetDrop({ ctrlKey: copy, preventDefault() {} }, 'B');
+    state.selectList.push('7');
+    await dropped;
+    assert.deepEqual(saves, copy ? ['B'] : ['B', 'A']);
+    assert.deepEqual(Object.values(books.B.entries).map(entry => entry.comment), ['0', '500', '999']);
+    if (copy) {
+      assert.equal(state.selectList, null);
+      assert.equal(Object.keys(books.A.entries).length, 4);
+    } else {
+      assert.deepEqual(Object.keys(books.A.entries), ['7', '500']);
+      assert.deepEqual(state.selectList, ['500']);
+      assert.equal(state.selectLast, '500');
+      assert.equal(warnings.length, 1);
+    }
+  });
+}
 
 test('rendered row selection and dragging follow a committed UID remap', async () => {
   class Element {
@@ -146,6 +207,16 @@ test('mounted row actions resolve replacement data and a later remapped UID at e
   assert.equal(original.vectorized, false);
   assert.deepEqual(saved, ['A', 'A']);
   assert.deepEqual(mirrored, [current, current]);
+  const savedEntry = { ...current };
+  rowsModule.namespace.setWorldEntryContext({
+    cache: { A: world }, dom: { books: new Element() },
+    editorPanel: { openEntryEditor: async ({ entry }) => {
+      if (entry === savedEntry) return true;
+      world.entries = { ...world.entries, 77: savedEntry };
+      return false;
+    } },
+  });
+  assert.equal(await row.stwidOpenEntry(), true, 'a queued save can settle during a click');
   delete world.entries[77];
   assert.equal(await row.stwidOpenEntry(), false);
   await controls.isEnabled.listeners.get('click')();

@@ -439,13 +439,54 @@ body.stwid-- #WorldInfo > .stwid--body.stwid--state-loading::after {
 /* A direct child of the manager scrollport can stay pinned for the whole table. */
 .stwid--entry-manager .stwid--icon-tab__dock {
   flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
   padding-top: 0.6em;
   padding-bottom: 1.3em;
   background-color: var(--SmartThemeBlurTintColor);
 }
 
 .stwid--entry-manager .stwid--icon-tab__dock .stwid--icon-tab__bar {
+  flex: 2 1 0;
   margin-bottom: 0;
+}
+
+.stwid--manager-find:not([hidden]) {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 0.3em;
+  align-items: center;
+  padding-top: 0.4em;
+}
+
+.stwid--manager-find input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.stwid--manager-find output {
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stwid--manager-find .stwid--icon-tab__button {
+  flex: 0 0 auto;
+  padding: 0.45em;
+}
+
+.stwid--show-all-rows:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  cursor: pointer;
+}
+
+.stwid--settings-panel .stwid--rendering {
+  display: grid;
+  grid-template-columns: auto minmax(6em, 1fr);
+  gap: 0.3em 0.8em;
+  align-items: center;
 }
 
 .stwid--icon-tab__bar {
@@ -979,6 +1020,7 @@ button.stwid--collapseToggle {
   display: none;
 }
 
+.stwid--books .stwid--book.stwid--book-active .stwid--head,
 .stwid--books .stwid--book:has(.stwid--entry-list .stwid--entry.stwid--state-active) .stwid--head {
   background-color: var(--white20a);
 }
@@ -2780,6 +2822,65 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
 }
 
 /* Table */
+.stwid--windowed {
+  overflow-anchor: none;
+}
+
+.stwid--order-table tr.stwid--row-gap,
+.stwid--order-table tr.stwid--row-gap > td,
+.stwid--books .stwid--row-gap {
+  background: none;
+  border: 0;
+  padding: 0;
+  pointer-events: none;
+  overflow-anchor: none;
+}
+
+.stwid--order-table tbody.stwid--windowed .stwid--sortable-handle {
+  touch-action: none;
+  user-select: none;
+}
+
+.stwid--order-table tbody tr.stwid--drag-source {
+  opacity: 0.55;
+}
+
+.stwid--order-table tbody tr.stwid--drop-before > td {
+  box-shadow: inset 0 3px var(--SmartThemeQuoteColor, currentColor);
+}
+
+.stwid--order-table tbody tr.stwid--drop-after > td {
+  box-shadow: inset 0 -3px var(--SmartThemeQuoteColor, currentColor);
+}
+
+.stwid--order-table tbody tr.stwid--find-match {
+  outline: 2px solid var(--SmartThemeQuoteColor);
+  outline-offset: -3px;
+  opacity: 1;
+}
+
+/* Size the windowed table from its header. A distant row with long keys
+   must wrap without changing the user's horizontal scroll position. */
+.stwid--order-table:has(tbody.stwid--windowed) {
+  table-layout: fixed;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.stwid--order-table:has(tbody.stwid--windowed) tr th {
+  width: 7em;
+  &[data-col='select'], &[data-col='enabled'] { width: 3em; }
+  &[data-col='drag'] { width: 3.5em; }
+  &[data-col='entry'] { width: 23em; }
+  &[data-col='position'], &[data-col='strategy'] { width: 9em; }
+  &[data-col='outlet'], &[data-col='group'], &[data-col='automationId'] { width: 12em; }
+  &[data-col='recursion'], &[data-col='characterFilter'] { width: 16em; }
+}
+
+.stwid--order-table:has(tbody.stwid--windowed) tr td :is(input, select) {
+  max-width: 100%;
+}
+
 .stwid--order-table {
   border: 0;
   border-collapse: collapse;

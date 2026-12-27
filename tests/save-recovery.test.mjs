@@ -35,6 +35,8 @@ async function serializerHarness() {
     '../entry-manager.utils.js': { createCharacterFilterIndex: () => ({}) },
     './table.body.character-filter.js': { resetCharacterFilterCells() {} },
     './table.selection.js': { createSelectionCounter: () => ({}) },
+    './table.model.js': { createManagerModel() {} },
+    './table.view.js': { installTableView() {}, useManagerWindow() {} },
   }, {
     console: { error: (...args) => errors.push(args) },
     toastr: { error: (message) => toasts.push(message) },

@@ -227,6 +227,21 @@ test('drawer preserves dirty drafts and lets explicit navigation finish even if 
   editor.api.cleanup();
 });
 
+test('editor ownership survives row eviction, remount and a clean layout change', async () => {
+  const editor = await createMountedEditor();
+  const book = editor.cache.Library;
+  delete book.dom.entry[0];
+  assert.equal(editor.api.canReuseEditor('Library', 0), true);
+  book.dom.entry[0] = { root: new Element() };
+  assert.equal(editor.api.canReuseEditor('Library', 0), true);
+  await editor.changeLayout(true);
+  book.entries = { ...book.entries, 0: { uid: 0, comment: 'Live title' } };
+  await editor.changeLayout(false);
+  assert.equal(editor.model.comment, 'Live title');
+  assert.equal(editor.api.canReuseEditor('Library', 0), true);
+  editor.api.cleanup();
+});
+
 test('editor reuse rejects changed data, ownership, layout and detached controls', async () => {
   const changes = {
     'replaced book': (editor, book) => { editor.cache.Library = { ...book }; },
@@ -236,8 +251,6 @@ test('editor reuse rejects changed data, ownership, layout and detached controls
     'added sibling': (_, book) => { book.entries[2] = { uid: 2 }; },
     metadata: (_, book) => { book.metadata.folder = 'New folder'; },
     extras: (_, book) => { book.extras.other.version++; },
-    'replaced row': (_, book) => { book.dom.entry[0].root = { isConnected: true }; },
-    'removed row': (_, book) => { book.dom.entry[0].root.isConnected = false; },
     'removed editor': (editor) => { editor.dom.editor.innerHTML = ''; },
     'changed host model': (editor) => { editor.model.comment = 'Unacknowledged'; },
     layout: (editor) => { editor.media.matches = true; },
@@ -454,6 +467,23 @@ test('a later cross-book editor request cancels an older asynchronous build', as
   pending.resolve();
   assert.equal(await oldRequest, false);
   assert.equal(editor.currentEditor.name, 'Latest');
+  editor.api.cleanup();
+});
+
+test('host deletion of the previous owner leaves a newer asynchronous jump intact', async () => {
+  const pending = deferred();
+  const started = deferred();
+  const editor = await createEditor({ beforeBuild: async (name) => {
+    if (name === 'Slow') { started.resolve(); await pending.promise; }
+  } });
+  await editor.open('Library', 0);
+  const request = editor.open('Slow', 1);
+  await started.promise;
+  editor.api.clearDeletedEditor();
+  assert.equal(editor.currentEditor, null);
+  pending.resolve();
+  assert.equal(await request, true);
+  assert.equal(editor.currentEditor.name, 'Slow');
   editor.api.cleanup();
 });
 

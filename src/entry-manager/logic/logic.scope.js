@@ -10,7 +10,7 @@ export function resolveManagerBooks({ book, folderName }, visible, cache, panel)
   return candidates.filter(eligible).sort();
 }
 
-export const entryManagerRowKey = (row) => JSON.stringify([row.getAttribute('data-book'), row.getAttribute('data-uid')]);
+export const entryManagerRowKey = (row) => row.key ?? JSON.stringify([row.getAttribute('data-book'), row.getAttribute('data-uid')]);
 
 // Live for one open manager only. Keep a draft until the field's change
 // handler commits it. Replacing a table must never dispatch input or change.
@@ -31,7 +31,26 @@ export function createScopeMemory() {
       drafts.get(key).set(cell.dataset.col, { name: target.name, value: target.value });
     }
   };
+  const restoreDrafts = (row) => {
+    for (const [col, { name, value }] of drafts.get(entryManagerRowKey(row)) ?? []) {
+      const input = row.stwidHydrateCell(col)?.querySelector('input');
+      if (input?.name === name && input.value !== value) input.value = value;
+    }
+  };
   return {
+    restoreDrafts,
+    selectionFor: key => selections.get(key) ?? selectNew,
+    forget(key) {
+      selections.delete(key);
+      drafts.delete(key);
+    },
+    remap(changes) {
+      for (const values of [selections, drafts]) {
+        const moved = changes.filter(({ from }) => values.has(from)).map(({ from, to }) => [to, values.get(from)]);
+        for (const { from } of changes) values.delete(from);
+        for (const [to, value] of moved) values.set(to, value);
+      }
+    },
     watch(tbody, isCurrent) {
       const guard = (event) => {
         if (!isCurrent() || !tbody.isConnected) return event.stopImmediatePropagation();
@@ -53,10 +72,7 @@ export function createScopeMemory() {
       // User scripts may have side effects. Keep untested rows out of bulk
       // edits until the user reruns the filter or explicitly clears it.
       if (scriptMatches && !scriptMatches.has(key)) setFilter(row, 'stwidFilterScript', true);
-      for (const [col, { name, value }] of drafts.get(key) ?? []) {
-        const input = row.stwidHydrateCell(col)?.querySelector('input');
-        if (input?.name === name) input.value = value;
-      }
+      restoreDrafts(row);
     },
   };
 }

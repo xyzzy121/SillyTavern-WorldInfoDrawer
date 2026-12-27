@@ -9,6 +9,7 @@ export class Element {
   children = [];
   parentElement = null;
   dataset = {};
+  style = {};
   classes = new Set();
   classList = {
     add: (...names) => names.forEach((name) => this.classes.add(name)),
@@ -62,16 +63,56 @@ export class Element {
   removeAttribute(name) { this.attr.delete(name); }
 }
 
+// Deterministic three-row viewport. The actual geometry, scroll scheduling,
+// focus pins and spacer behavior are exercised by the browser suite.
+function createTestWindow({ container, mount, unmount }) {
+  const rows = new Map();
+  let keys = [];
+  const clear = () => {
+    for (const [uid, row] of rows) {
+      unmount(uid, row);
+      row.remove();
+    }
+    rows.clear();
+  };
+  const render = (start = 0) => {
+    clear();
+    for (const uid of keys.slice(start, start + 3)) {
+      const row = mount(uid);
+      rows.set(uid, row);
+      container.append(row);
+    }
+  };
+  return {
+    rows,
+    setKeys(next) { keys = next; render(); },
+    reveal(uid) {
+      if (!keys.includes(uid)) return null;
+      render(Math.max(0, keys.indexOf(uid) - 1));
+      return rows.get(uid);
+    },
+    height: () => keys.length * 41,
+    dispose: clear,
+  };
+}
+
+const windowsSource = await readFile(new URL('../src/book-browser/book-list/book-list.entry-window.js', import.meta.url), 'utf8');
 const booksSource = await readFile(new URL('../src/book-browser/book-list/book-list.books-view.js', import.meta.url), 'utf8');
 export const makeBooksView = async ({ load = () => ({}), checkpoint = () => null, getBookSortChoice = () => ({}) } = {}) => {
   const context = vm.createContext({ console, structuredClone, document: { createElement: () => new Element() } });
   const module = new vm.SourceTextModule(booksSource, { context });
+  const windows = new vm.SourceTextModule(windowsSource, { context });
+  await windows.link(() => new vm.SyntheticModule(['createRowWindow', 'DRAWER_THRESHOLD'], function () {
+    this.setExport('createRowWindow', createTestWindow);
+    this.setExport('DRAWER_THRESHOLD', 500);
+  }, { context }));
   const stubs = {
     '../../shared/sort-helpers.js': { cloneMetadata: (metadata) => structuredClone(metadata ?? {}) },
     '../../shared/utils.js': { createWorkBudget: () => checkpoint },
     './book-list.loading.js': { createBookLoader },
   };
   await module.link((specifier) => {
+    if (specifier === './book-list.entry-window.js') return windows;
     const values = stubs[specifier];
     return new vm.SyntheticModule(Object.keys(values), function () {
       for (const [key, value] of Object.entries(values)) this.setExport(key, value);
@@ -98,7 +139,8 @@ export const makeBooksView = async ({ load = () => ({}), checkpoint = () => null
       const row = new Element();
       row.dataset.uid = String(entry.uid);
       world.dom.entry[entry.uid] = { root: row };
-      world.dom.entryList.append(row);
+      if (options.attach !== false) world.dom.entryList.append(row);
+      return row;
     },
   };
   const listState = {

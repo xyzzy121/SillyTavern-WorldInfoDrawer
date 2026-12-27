@@ -14,6 +14,8 @@ const KNOWN_SETTINGS_KEYS = [
   'featureFolderGrouping',
   'featureAdditionalMatchingSources',
   'hiddenTabs',
+  'managerRendering',
+  'drawerRendering',
 ];
 
 const VALID_HIDDEN_TAB_IDS = Object.freeze([
@@ -73,6 +75,8 @@ export class Settings {
   featureFolderGrouping = true;
   featureAdditionalMatchingSources = true;
   hiddenTabs = [];
+  managerRendering = 'auto';
+  drawerRendering = 'auto';
 
   constructor() {
     const { extensionSettings } = getSettingsContext();
@@ -90,6 +94,9 @@ export class Settings {
     );
 
     applyBooleanSettingDefaults.call(this);
+    for (const key of ['managerRendering', 'drawerRendering']) {
+      if (this[key] !== 'full') this[key] = 'auto';
+    }
     if (!Array.isArray(this.hiddenTabs)) {
       this.hiddenTabs = [];
     }
@@ -104,6 +111,8 @@ export class Settings {
       featureFolderGrouping: this.featureFolderGrouping,
       featureAdditionalMatchingSources: this.featureAdditionalMatchingSources,
       hiddenTabs: this.hiddenTabs,
+      managerRendering: this.managerRendering,
+      drawerRendering: this.drawerRendering,
     };
   }
 

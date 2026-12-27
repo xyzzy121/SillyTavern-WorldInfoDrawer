@@ -832,5 +832,8 @@ export const wireMultiselectDropdown = (menu, menuButton, menuWrap, options = {}
       if (keyboardNav.focusFirst()) event.preventDefault();
     }
   });
+  // Removing a whole row bypasses the observer on menuWrap's immediate
+  // parent. Release any global listeners without focusing a detached trigger.
+  closeMenu.dispose = teardown;
   return closeMenu;
 };

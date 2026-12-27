@@ -62,6 +62,15 @@ Visibility changes leave your active books, chat, character and persona assignme
 - Choose your scope: all active books, one book, or one folder scope.
 - Filter by strategy, position, recursion flags, outlet, automation ID, and inclusion group to find exactly what you need.
 
+### Working with large lists
+
+Under **Extension Settings → WorldInfo Drawer → Rendering**, choose **Auto** or **Full** separately for **Entry Manager** and **Expanded lorebooks**. Auto is the default. At 500 entries it starts rendering just the rows around the viewport, plus rows you are interacting with. Entry Manager counts its current scope. The Drawer counts entries across all visible, expanded books together. Collapsed books still load their data for search.
+
+- In Entry Manager, click **Find** or press **Ctrl+Shift+F** (**Cmd+Shift+F** on Mac). Search the current filter results by book, title, displayed keys or visible column text. Enter `uid:0` for an exact UID. **Enter** moves forward, **Shift+Enter** goes back and **Escape** returns to your previous control.
+- Selecting, filtering, sorting and applying a bulk edit still work across the entire eligible set. You can scroll away from an entry without losing its selection. In the Drawer, Shift-click includes entries between the two endpoints even if search hides them. Check the hidden count before confirming deletion.
+- Browser Find (**Ctrl+F** or **Cmd+F**) can only see text present on the page. For one session, turn on **Show all rows** in Entry Manager's **Display** tab or the Drawer's **Lorebooks** tab. If Lorebooks is hidden, look above the book list. Close that view to reset the override. Choose **Full** in settings to keep this behavior across sessions. Large lists will take longer to open.
+- A direct link opens the requested entry even if your filters hide it. The filters and lorebook assignments stay unchanged. For a visible entry, the Drawer reveals its row when you return from the mobile editor.
+
 ### 🏷️ Fill empty titles
 
 - Use `Fill empty titles` to auto-name entries that are still untitled, which makes large books easier to scan.

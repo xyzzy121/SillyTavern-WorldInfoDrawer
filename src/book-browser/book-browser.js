@@ -136,51 +136,98 @@ const setBookCollapsed = (name, isCollapsed, { updateToggle = true, updateDemand
 
 const reportRowRenderError = (error) => console.warn('[STWID] Failed to render book entries.', error);
 const updateEntryDemand = () => booksViewSlice?.updateEntryDemand?.() ?? Promise.resolve();
-const ensureEntryVisible = async (name, uid, onPriorityRow) => {
-  if (uid === null || uid === undefined || !state.cache[name]?.entries?.[uid]) return null;
-  if (!state.isPrimaryBookHidden?.(name)) {
-    const folderName = getFolderFromMetadata(state.cache[name].metadata);
-    if (folderName) setFolderCollapsedAndPersist(folderName, false, { transientExpand: true });
-    setBookCollapsed(name, false, { updateDemand: false });
-  }
-  // Force permits navigation to an entry excluded by the current search.
-  const ready = await booksViewSlice?.ensureBookRows(name, { force: true, priorityUid: uid, onPriorityRow });
-  if (!ready) return null;
-  return state.cache[name]?.dom?.entry?.[uid]?.root ?? null;
+const canReveal = (name, uid) => Boolean(
+  state.cache[name]?.entries?.[uid] && !state.isPrimaryBookHidden?.(name) &&
+  booksViewSlice?.matchesEntry(name, uid),
+);
+
+// Mobile hides the list during editing. Defer the final positioning by
+// identity so Back works even after a renderer change or row eviction.
+let pendingReveal;
+const cancelPendingReveal = () => {
+  pendingReveal?.observer.disconnect();
+  pendingReveal = null;
 };
-const openEntry = async (name, uid) => {
-  if (state.isDirtyCheck?.()) return false;
-  const navigation = beginEntryNavigation();
-  state.navigationBooks.set(name, navigation);
-  try {
-    const book = state.cache[name];
-    const entries = book?.entries;
-    let openedEarly;
-    let row = await ensureEntryVisible(name, uid, async (target, isCurrent) => {
-      // Keep both guards through asynchronous template and editor creation.
-      const valid = () => navigation.isCurrent() && isCurrent();
-      if (!valid() || state.isDirtyCheck?.()) return;
-      openedEarly = await target.stwidOpenEntry({ ...navigation, isCurrent: valid }) !== false;
+
+const positionEntry = (name, uid) => {
+  const book = state.cache[name];
+  const root = state.dom.books;
+  if (root?.clientHeight === 0) {
+    const observer = new ResizeObserver(() => {
+      if (pendingReveal?.observer !== observer || !root.clientHeight) return;
+      const target = pendingReveal.uid;
+      cancelPendingReveal();
+      if (state.cache[name] === book && !listPanelState.getCollapseState(name) && canReveal(name, target)) {
+        positionEntry(name, target);
+      }
     });
-    // A queued World Info save may replace the entry map and invalidate the
-    // detached rows during editor construction. Join the replacement build
-    // once, without taking ownership from a newer navigation or a new book.
-    if (!row && navigation.isCurrent() && book && state.cache[name] === book &&
-        book.entries !== entries && book.entries?.[uid] && !state.isDirtyCheck?.()) {
-      openedEarly = undefined;
-      row = await ensureEntryVisible(name, uid);
+    pendingReveal = { name, uid, observer };
+    observer.observe(root);
+    return;
+  }
+  if (book.rowRender?.window) book.rowRender.window.reveal(String(uid));
+  else book.dom.entry[uid]?.root?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+};
+
+// Revealing a row is optional. An explicit navigation can edit any cached UID,
+// including one excluded by the current search, source or primary-book filter.
+const ensureEntryVisible = async (name, uid, isCurrent = () => true) => {
+  if (uid == null || !isCurrent() || !canReveal(name, uid)) return null;
+  const book = state.cache[name];
+  const folderName = getFolderFromMetadata(book.metadata);
+  if (folderName) {
+    setFolderCollapsedAndPersist(folderName, false, { transientExpand: true });
+    updateCollapseAllFoldersToggle();
+  }
+  setBookCollapsed(name, false, { updateDemand: false });
+  const ready = await booksViewSlice.ensureBookRows(name, { priorityUid: uid });
+  if (ready && folderName && !book.rowRender?.window && isCurrent()) {
+    // Expanding the parent also exposes previously expanded siblings. A
+    // reusable editor won't dispatch a separate ownership change for them.
+    await updateEntryDemand();
+  }
+  if (!ready || !isCurrent() || state.cache[name] !== book || !canReveal(name, uid)) return null;
+  const row = book.dom.entry[uid]?.root;
+  if (!row) return null;
+  if (!book.rowRender?.window) row.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  return row;
+};
+
+const openEntry = async (name, uid) => {
+  const book = state.cache[name];
+  if (uid == null || !book?.entries?.[uid] || state.isDirtyCheck?.()) return false;
+  const reusable = state.editorPanel.canReuseEditor(name, uid);
+  cancelPendingReveal();
+  const navigation = beginEntryNavigation();
+  try {
+    // A queued host save can replace this book's entry map during template
+    // creation. Retry once against the live map without stealing a newer jump.
+    for (let attempt = 0; attempt < 2; ++attempt) {
+      const entries = book.entries;
+      const entry = entries[uid];
+      const revision = book.rowRender?.revision;
+      const valid = () => navigation.isCurrent() && state.cache[name] === book &&
+        book.entries === entries && entries[uid] === entry && book.rowRender?.revision === revision;
+      if (!entry || !valid() || state.isDirtyCheck?.()) return false;
+      const reveal = ensureEntryVisible(name, uid, valid);
+      const editing = reusable && !attempt ? true : state.editorPanel.openEntryEditor({
+        entry, name, navigation, isTokenCurrent: valid,
+      });
+      const [row, opened] = await Promise.all([reveal, editing]);
+      if (!navigation.isCurrent() || state.cache[name] !== book) return false;
+      if (!valid()) continue;
+      if (!opened) return false;
+      if (row && canReveal(name, uid)) {
+        // Editor controls and the mobile/desktop transition can change the
+        // scrollport after the first reveal. Recenter against the final size.
+        positionEntry(name, uid);
+        book.dom.entry[uid]?.root?.classList?.add('stwid--state-active');
+      }
+      return true;
     }
-    if (!row || !navigation.isCurrent() || openedEarly === false) return false;
-    if (state.isDirtyCheck?.()) return openedEarly === true;
-    if (!state.isPrimaryBookHidden?.(name)) row.scrollIntoView?.({ block: 'center', inline: 'center' });
-    if (openedEarly) return true;
-    if (row.stwidOpenEntry) return await row.stwidOpenEntry(navigation) !== false && navigation.isCurrent();
-    row.click();
-    return navigation.isCurrent();
+    return false;
   } finally {
     navigation.finish();
-    if (state.navigationBooks.get(name) === navigation) state.navigationBooks.delete(name);
-    void updateEntryDemand().catch(reportRowRenderError);
   }
 };
 
@@ -190,10 +237,15 @@ const remapEntryUids = async (name, uidMap) => {
   const world = state.cache[name];
   if (!world) return;
   const mapped = new Map([...uidMap].map(([oldUid, newUid]) => [String(oldUid), String(newUid)]));
+  if (pendingReveal?.name === name) pendingReveal.uid = mapped.get(String(pendingReveal.uid)) ?? pendingReveal.uid;
   if (listPanelState.selectFrom === name && listPanelState.selectList) {
     listPanelState.selectList = listPanelState.selectList.map((uid) => mapped.get(String(uid)) ?? String(uid));
   }
+  if (listPanelState.selectFrom === name && listPanelState.selectLast != null) {
+    listPanelState.selectLast = mapped.get(String(listPanelState.selectLast)) ?? listPanelState.selectLast;
+  }
   if (world.rowRender) {
+    world.rowRender.window?.remap(mapped);
     world.rowRender.revision += 1;
     if (world.rowRender.status === 'rendering') booksViewSlice.releaseRows(name, world);
   }
@@ -313,21 +365,11 @@ const sortEntriesIfNeeded = (name) => {
     return false;
   }
   const world = state.cache[name];
-  const { sort, direction } = getBookSortChoice(name);
-  const sorted = state.sortEntries(Object.values(world.entries), sort, direction);
-  let needsSort = false;
-  let i = 0;
-  for (const entry of sorted) {
-    if (world.dom.entryList.children[i] !== world.dom.entry[entry.uid].root) {
-      needsSort = true;
-      break;
-    }
-    i++;
-  }
-  if (needsSort) {
-    for (const entry of sorted) {
-      world.dom.entryList.append(world.dom.entry[entry.uid].root);
-    }
+  booksViewSlice.updateOrder(name, world, true);
+  if (world.rowRender.window) return true;
+  const order = world.rowRender.order;
+  if (order.some((uid, i) => world.dom.entryList.children[i] !== world.dom.entry[uid].root)) {
+    for (const uid of order) world.dom.entryList.append(world.dom.entry[uid].root);
   }
   return true;
 };
@@ -397,6 +439,7 @@ const hasSortableBookDom = (name) => {
   ) {
     return false;
   }
+  if (world.rowRender?.window) return true;
   for (const entry of Object.values(world.entries)) {
     if (!world.dom.entry[entry.uid]?.root) {
       return false;
@@ -588,6 +631,7 @@ const runRefreshWorker = async () => {
           generation === refreshWorkerGeneration && token === refreshRequestToken;
         workerState.resetEditor?.();
         captureBookCollapseStatesFromDom(workerState.cache, listPanelState.setCollapseState);
+        cancelPendingReveal();
         clearCacheBooks(workerState.cache, workerState.clearToast);
         await loadList({ isCurrent });
         if (isCurrent()) await refreshSearchFilter();
@@ -700,6 +744,7 @@ const setupBooks = (list) => {
 };
 
 const teardownListPanel = () => {
+  cancelPendingReveal();
   closeContextMenu();
   if (listPanelState.folderMenuActions) closeAddLorebooksDialog(listPanelState.folderMenuActions);
   booksViewSlice?.cleanup?.();
@@ -814,6 +859,8 @@ const wireSlices = () => {
 const getListPanelApi = () => ({
   applyActiveFilter: state.applyActiveFilter,
   applyHiddenTabs,
+  matchesEntry: (name, uid) => booksViewSlice.matchesEntry(name, uid),
+  resetDrawerRendering: () => filterBarSlice?.resetDrawerRendering(),
   clearBookSortPreferences,
   destroyListPanel: teardownListPanel,
   ensureEntryVisible,
@@ -858,9 +905,9 @@ const initBookBrowser = (options) => {
     teardownListPanel();
   }
   state = { ...options };
-  state.navigationBooks = new Map();
   state.updateEntryDemand = () => updateEntryDemand().catch(reportRowRenderError);
   state.openEntry = openEntry;
+  state.sortEntriesIfNeeded = sortEntriesIfNeeded;
   state.releaseSearchRows = (world) => filterBarSlice?.releaseSearchRows?.(world);
   state.registerSearchRows = (world) => filterBarSlice?.registerSearchRows?.(world);
   wireSlices();

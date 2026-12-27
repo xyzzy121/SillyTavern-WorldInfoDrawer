@@ -124,6 +124,7 @@ export const removeStaleCachedBooks = ({ cache, worldNames }) => {
   const liveNames = new Set(worldNames);
   for (const [worldName, cachedWorld] of Object.entries(cache)) {
     if (liveNames.has(worldName)) continue;
+    cachedWorld.rowRender?.window?.dispose();
     cachedWorld.dom.root.remove();
     delete cache[worldName];
   }
@@ -195,10 +196,8 @@ export const applyEntryFieldDiff = ({
   oldEntry,
   updatedEntry,
   cache,
-  editorPanelApi,
   isCurrentEditor,
   triggerEditorRefreshOnce,
-  shouldRefreshEditor,
   changedFields = null,
 }) => {
   let hasChange = false;
@@ -282,14 +281,6 @@ export const applyEntryFieldDiff = ({
     }
   }
 
-  if (!currentEntryIsOpen) {
-    return hasChange;
-  }
-
-  if (shouldRefreshEditor()) {
-    cache[bookName].dom.entry[entryUid]?.root?.click();
-  }
-
   return hasChange;
 };
 
@@ -303,6 +294,12 @@ export const affectsEntrySort = (fields, sort) => {
     characterFilter: ['characterFilter'],
   };
   return (keys[sort] ?? []).some((key) => fields.has(key));
+};
+
+const clearDeletedEditor = (editorPanelApi, setCurrentEditor) => {
+  if (editorPanelApi?.clearDeletedEditor) editorPanelApi.clearDeletedEditor();
+  else if (editorPanelApi?.clearEditor) editorPanelApi.clearEditor();
+  else setCurrentEditor(null);
 };
 
 // Syncs one book's incoming data into the cache and the on-screen rows,
@@ -350,6 +347,10 @@ export const syncBookEntriesAndDom = async ({
   }
 
   const { entries: _entries, metadata: _metadata, ...extras } = data ?? {};
+  const bookFieldsChanged = getCurrentEditor()?.name === bookName && (
+    !areEntryFieldValuesEqual(cachedBook.metadata, world.metadata) ||
+    !areEntryFieldValuesEqual(cachedBook.extras, extras)
+  );
   cachedBook.extras = structuredClone(extras);
 
   for (const entryUid of Object.keys(cachedEntries)) {
@@ -361,11 +362,7 @@ export const syncBookEntriesAndDom = async ({
     delete cachedEntryDoms[entryUid];
     delete cachedEntries[entryUid];
     if (!isCurrentEditor(entryUid)) continue;
-    if (editorPanelApi) {
-      editorPanelApi.clearEditor();
-    } else {
-      setCurrentEditor(null);
-    }
+    clearDeletedEditor(editorPanelApi, setCurrentEditor);
   }
 
   const newEntries = Object.keys(world.entries)
@@ -412,6 +409,7 @@ export const syncBookEntriesAndDom = async ({
   }
 
   let hasUpdate = false;
+  let refreshUid;
   for (const [entryUid, cachedEntry] of Object.entries(cachedEntries)) {
     if (!canApply()) return false;
     const updatedEntry = world.entries[entryUid];
@@ -430,12 +428,11 @@ export const syncBookEntriesAndDom = async ({
       oldEntry: cachedEntry,
       updatedEntry,
       cache,
-      editorPanelApi,
       isCurrentEditor: (_, currentEntryUid) => isCurrentEditor(currentEntryUid),
       triggerEditorRefreshOnce,
-      shouldRefreshEditor: () => needsEditorRefresh,
       changedFields: fieldsForEntry,
     });
+    if (needsEditorRefresh) refreshUid = entryUid;
 
     if (entryHasChange) {
       hasUpdate = true;
@@ -468,9 +465,19 @@ export const syncBookEntriesAndDom = async ({
     isCurrent() && cache[bookName] === cachedBook && currentEditor?.name === bookName &&
     currentUid !== null && currentUid !== undefined && world.entries[currentUid]
   ) {
+    // The host editor saves a whole book. Include sibling-only updates, but
+    // decide before acknowledgement so saves never rebuild a dirty control.
+    const siblingChanged = entryChanges.size > (entryChanges.has(String(currentUid)) ? 1 : 0);
+    const refresh = refreshUid === String(currentUid) ||
+      ((siblingChanged || bookFieldsChanged) && shouldAutoRefreshEditor(bookName, currentUid));
     // Only the editor can verify that a host acknowledgement matches both its
     // mounted model and current controls. Unrelated updates never clear edits.
     editorPanelApi?.markCleanIfSaved?.(bookName, currentUid, world.entries[currentUid]);
+    // Rebuild only after publishing the new map. An editor can outlive its
+    // row and must read the latest full payload even when the book is hidden.
+    if (refresh) {
+      await editorPanelApi?.refreshCurrentEditor?.(bookName, currentUid);
+    }
   }
   return true;
 };
@@ -638,7 +645,11 @@ export const initWIUpdateHandler = ({
       const isCurrent = () => isQueueCurrent() && isRefreshCurrent();
       const previousNames = Object.keys(cache);
       const structureChanged = previousNames.length !== world_names.length || world_names.some((name) => !cache[name]);
+      const owner = getCurrentEditor();
       removeStaleCachedBooks({ cache, worldNames: world_names });
+      if (owner && previousNames.includes(owner.name) && !cache[owner.name]) {
+        clearDeletedEditor(editorPanelApi, setCurrentEditor);
+      }
       await renderMissingBooks({
         cache,
         worldNames: world_names,

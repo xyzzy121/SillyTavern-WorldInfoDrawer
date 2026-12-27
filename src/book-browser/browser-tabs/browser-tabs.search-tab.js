@@ -72,11 +72,13 @@ const applyBookBrowserSearchFilter = async ({
     if (book.rowRender && book.rowRender.status !== 'mounted') {
       filteredRowRoots.delete(book);
       let match = bookMatch;
+      const matches = book.rowRender.window && shouldScanEntries && !bookMatch ? new Set() : null;
       if (!match && shouldScanEntries) {
         for (const entry of Object.values(entries ?? {})) {
           if (getEntrySearchText(listPanelState, bookName, entry).includes(query)) {
             match = true;
-            break;
+            if (!matches) break;
+            matches.add(String(entry.uid));
           }
           const pending = checkpoint();
           if (pending) {
@@ -84,6 +86,9 @@ const applyBookBrowserSearchFilter = async ({
             if (!isBookCurrent()) return false;
           }
         }
+      }
+      if (book.rowRender.window) {
+        book.rowRender.search = matches ? { query, matches, revision: book.rowRender.revision } : null;
       }
       setQueryFiltered(root, !match);
       const pending = checkpoint();

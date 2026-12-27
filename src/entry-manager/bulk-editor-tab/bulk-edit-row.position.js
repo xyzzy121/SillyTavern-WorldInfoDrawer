@@ -101,14 +101,14 @@ function buildBulkPositionControls({
           entryData.position = nextPosition;
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['position']);
         },
-        applyToTarget: ({ tr, bookName, uid, entryData }) => {
+        applyToTarget: ({ record, tr, bookName, uid, entryData }) => {
           const position = String(entryData.position);
           const domPos = cache?.[bookName]?.dom?.entry?.[uid]?.position;
           if (domPos) domPos.value = position;
-          const rowPosition = tr.querySelector('[name="position"]');
+          const rowPosition = tr?.querySelector('[name="position"]');
           if (rowPosition) rowPosition.value = position;
-          tr.stwidRefreshCell?.('outlet');
-          applyEntryManagerPositionFilterToRow(tr, entryData);
+          tr?.stwidRefreshCell?.('outlet');
+          applyEntryManagerPositionFilterToRow(record ?? tr, entryData);
         },
       })();
     });
@@ -175,7 +175,7 @@ function buildBulkDepthControls({
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['depth']);
         },
         applyToTarget: ({ tr, entryData }) => {
-          const rowDepth = tr.querySelector('[name="depth"]');
+          const rowDepth = tr?.querySelector('[name="depth"]');
           if (rowDepth) rowDepth.value = String(entryData.depth ?? '');
         },
       })();
@@ -362,13 +362,13 @@ function buildBulkOutletControls({
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['outletName']);
         },
         applyToTarget: ({ tr, entryData }) => {
-          const rowOutlet = tr.querySelector('[name="outletName"]');
+          const rowOutlet = tr?.querySelector('[name="outletName"]');
           if (rowOutlet) rowOutlet.value = entryData.outletName ?? '';
         },
         afterTargetsUpdate: (targets) => {
           syncEntryManagerOutletFilters();
-          for (const { tr, entryData } of targets) {
-            applyEntryManagerOutletFilterToRow(tr, entryData);
+          for (const { record, tr, entryData } of targets) {
+            applyEntryManagerOutletFilterToRow(record ?? tr, entryData);
           }
           filterIndicatorRefs.outlet?.();
         },

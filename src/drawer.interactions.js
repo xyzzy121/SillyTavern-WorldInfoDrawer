@@ -7,7 +7,6 @@ import { hasPendingEntryNavigation } from './shared/entry-navigation.js';
 import { deleteWIOriginalDataValue } from './shared/st-host.js';
 import { maybeYieldToEventLoop } from './shared/utils.js';
 
-const FILTER_QUERY_CLASS = 'stwid--filter-query';
 const STYLE_ATTRIBUTE = 'style';
 const CLASS_ATTRIBUTE = 'class';
 const DRAWER_CLOSED_CLASS = 'closedDrawer';
@@ -42,23 +41,6 @@ const shouldHandleDrawerKeydown = (evt) => {
     target?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'),
   );
   return !isTextEditing;
-};
-
-const isEntryVisible = (cache, bookName, uid) => {
-  const entryRoot = cache[bookName]?.dom?.entry?.[uid]?.root;
-  return Boolean(entryRoot) && !entryRoot.classList.contains(FILTER_QUERY_CLASS);
-};
-
-const isSelectionVisible = (cache, bookName, selectedUids) => {
-  const bookRoot = cache[bookName]?.dom?.root;
-  if (!bookRoot) return false;
-  if (
-    bookRoot.classList.contains('stwid--filter-visibility') ||
-    bookRoot.classList.contains(FILTER_QUERY_CLASS)
-  ) {
-    return false;
-  }
-  return selectedUids.every((uid) => isEntryVisible(cache, bookName, uid));
 };
 
 const deleteSelectedEntriesAndSave = async ({
@@ -97,7 +79,6 @@ const deleteSelectedEntriesAndSave = async ({
 };
 
 export const installDrawerKeyboardShortcuts = ({
-  cache,
   Popup,
   loadWorldInfo,
   saveWorldInfo,
@@ -128,11 +109,12 @@ export const installDrawerKeyboardShortcuts = ({
 
         bulkDeleteInFlight = true;
         try {
-          if (!isSelectionVisible(cache, selectFrom, selectedUids)) {
-            const count = selectedUids.length;
-            const noun = count === 1 ? 'entry is' : 'entries are';
+          // A row outside the viewport is still visible to the applied filter.
+          const hidden = selectedUids.filter(uid => !listPanelApi.matchesEntry(selectFrom, uid)).length;
+          if (hidden) {
+            const noun = hidden === 1 ? 'entry is' : 'entries are';
             const confirmed = await Popup.show.confirm(
-              `${count} selected ${noun} currently hidden by filters. Delete anyway?`,
+              `${hidden} selected ${noun} currently hidden by filters. Delete all ${selectedUids.length} selected entries?`,
             );
             if (!confirmed) return;
           }
@@ -188,7 +170,10 @@ export const installDrawerObservers = ({
   moDrawer = new MutationObserver(() => {
     const drawerIsOpen = isDrawerOpen(drawerContent);
     const justOpened = drawerIsOpen && !drawerWasOpen;
-    if (!drawerIsOpen && drawerWasOpen) closeContextMenu();
+    if (!drawerIsOpen && drawerWasOpen) {
+      closeContextMenu();
+      getListPanelApi?.()?.resetDrawerRendering?.();
+    }
     drawerWasOpen = drawerIsOpen;
     if (!justOpened) return;
 
@@ -200,7 +185,7 @@ export const installDrawerObservers = ({
     const editorPanelApi = getEditorPanelApi();
     const isDirty = Boolean(editorPanelApi?.isDirty?.(currentEditor.name, currentEditor.uid));
     if (isDirty) {
-      console.debug('[STWID] Drawer reopen: editor is dirty; skipping auto-restore click.');
+      console.debug('[STWID] Drawer reopen: preserving pending edits.');
       return;
     }
 

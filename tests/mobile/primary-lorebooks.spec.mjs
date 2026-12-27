@@ -138,6 +138,7 @@ test('native pickers keep assignments and direct jumps available when primary bo
     return (await import(`${root}/index.js`)).jumpToEntry(name, 0);
   }, PRIMARY)).toBe(true);
   await expect(page.locator('.stwid--editor textarea[name="comment"]')).toHaveValue('Entry 00 — Fixture');
+  await expect(book(page, PRIMARY).locator('.stwid--entry[data-uid]')).toHaveCount(0);
   await page.locator('.stwid--mobile-back-btn').click();
   await expect(book(page, OTHER)).toBeVisible();
   await expect(book(page, PRIMARY)).toBeHidden();

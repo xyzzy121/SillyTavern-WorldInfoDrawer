@@ -70,7 +70,13 @@ const createRowFilterStateHelpers = () => {
   let deferredRow = null;
   const updateEntryManagerRowFilterClass = (row) => {
     if (!row) return;
-    const isFiltered = FILTER_DATASET_KEY_LIST.some((key) => row.dataset[key] === 'true');
+    const flags = row.flags ?? row.dataset;
+    const isFiltered = FILTER_DATASET_KEY_LIST.some((key) => flags[key] === 'true');
+    if (row.model) {
+      row.model.filter(row, isFiltered);
+      row = row.row;
+      if (!row) return;
+    }
     if (row.classList.contains('stwid--state-filtered') !== isFiltered) {
       row.classList.toggle('stwid--state-filtered', isFiltered);
     }
@@ -79,15 +85,19 @@ const createRowFilterStateHelpers = () => {
 
   const setEntryManagerRowFilterState = (row, datasetFlagKey, filtered) => {
     if (!row) return;
+    row = row.stwidRecord ?? row;
+    const flags = row.flags ?? row.dataset;
     const value = filtered ? 'true' : 'false';
-    if (row.dataset[datasetFlagKey] === value) return;
-    row.dataset[datasetFlagKey] = value;
+    if (flags[datasetFlagKey] === value) return;
+    flags[datasetFlagKey] = value;
+    if (row.row) row.row.dataset[datasetFlagKey] = value;
     if (deferredRow !== row) updateEntryManagerRowFilterClass(row);
   };
 
   return {
     setEntryManagerRowFilterState,
     batchRowFilterUpdates: (row, apply) => {
+      row = row.stwidRecord ?? row;
       const previous = deferredRow;
       deferredRow = row;
       try {
@@ -293,6 +303,12 @@ const createBookFilterAppliers = ({
   // Filtering never changes row order. Read the scoped source directly instead
   // of reconstructing and sorting every entry for each column predicate.
   const forEachEntryRowInBook = (book, callback) => {
+    if (dom.order.model) {
+      for (const row of dom.order.model.rows) {
+        if (row.data && (!book || row.book === book)) callback({ entry: row, row });
+      }
+      return;
+    }
     for (const entry of getEntryManagerSourceEntries(book)) {
       const row = dom.order.entries?.[entry.book]?.[entry.data.uid];
       if (row) callback({ entry, row });

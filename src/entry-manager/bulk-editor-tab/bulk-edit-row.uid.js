@@ -79,6 +79,7 @@ export async function rebuildBookUids(byBook, cache, startValue, dom, saveBook) 
     // Stage with yields, then publish identities atomically. A concurrent lazy
     // browser render must never see old cache keys containing already-new UIDs.
     if (dom?.order?.canSaveBook?.(bookName) === false || cache[bookName].entries !== existingEntries ||
+        findUidCollisions(new Map([[bookName, bookTargets]]), cache, startValue).length ||
         bookTargets.some(target => !isBulkTargetCurrent(target, cache))) return false;
     for (const [newUid, entryData] of stagedEntries) {
       entryData.uid = newUid;
@@ -102,6 +103,7 @@ export async function rebuildBookUids(byBook, cache, startValue, dom, saveBook) 
     remapRows(dom?.order?.entries?.[bookName]);
     remapRows(cache[bookName].dom?.entry);
     remapCharacterFilterCells(bookName, uidMap);
+    dom?.order?.model?.remap(bookName, uidMap);
     // Start saving this book before a notification or the next book can yield.
     await Promise.all([saveBook?.(bookName), notifyEntryUidsRemapped(bookName, uidMap)]);
   }

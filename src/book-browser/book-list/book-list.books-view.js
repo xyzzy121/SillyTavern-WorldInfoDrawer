@@ -1,6 +1,7 @@
 import { cloneMetadata } from '../../shared/sort-helpers.js';
 import { createWorkBudget } from '../../shared/utils.js';
 import { createBookLoader } from './book-list.loading.js';
+import { createEntryWindows } from './book-list.entry-window.js';
 
 // The shared time budget can yield earlier than this row-count cap.
 const ENTRY_RENDER_BATCH_SIZE = 50;
@@ -29,17 +30,15 @@ const createBooksViewSlice = ({
   const pendingReplacementRoots = new WeakMap();
   let renderGeneration = 0;
   let disposed = false;
-  const isPinned = (name) =>
-    runtime.navigationBooks?.has(name) ||
-    runtime.getCurrentEditor?.()?.name === name ||
-    runtime.dom.books.stwidDragEntryBook === name ||
-    (listPanelState.selectFrom === name && listPanelState.selectList?.length > 0) ||
-    listPanelState.dragBookName === name;
+  const windows = createEntryWindows({ runtime, listPanelState, getBookSortChoice });
+  let demandGeneration = 0;
   const needsRows = (name, world) => {
-    if (isPinned(name)) return true;
+    if (runtime.dom.books.stwidDragEntryBook === name) return true;
     const root = world.dom?.root;
-    if (!root || world.dom.entryList.classList.contains('stwid--state-collapsed')) return false;
+    if (!root) return false;
+    if (world.dom.entryList.classList.contains('stwid--state-collapsed')) return false;
     if (root.classList.contains('stwid--filter-query') || root.classList.contains('stwid--filter-visibility')) return false;
+    if (runtime.isPrimaryBookHidden?.(name)) return false;
     const folder = isFolderGroupingEnabled()
       ? listPanelState.getFolderDom?.(getFolderFromMetadata(world.metadata)) : null;
     return !folder || (!folder.root.hidden && !folder.books.classList.contains('stwid--state-collapsed'));
@@ -48,18 +47,20 @@ const createBooksViewSlice = ({
     const rows = world.rowRender;
     if (!rows || rows.status === 'unmounted') return;
     rows.generation += 1;
+    windows.release(world);
     rows.status = 'unmounted';
     rows.promise = null;
+    if (world.dom.entryList.style) world.dom.entryList.style.minHeight = '';
     world.dom.entryList.innerHTML = '';
     world.dom.entry = {};
     world.dom.entryList.removeAttribute?.('aria-busy');
     runtime.releaseSearchRows?.(world);
   };
-  const ensureBookRows = (name, { force = false, priorityUid, onPriorityRow } = {}) => {
+  const ensureFullRows = (name) => {
     const world = runtime.cache[name];
     if (!world || disposed) return Promise.resolve(false);
     const rows = world.rowRender;
-    if (!force && !needsRows(name, world)) {
+    if (!needsRows(name, world)) {
       releaseRows(name, world);
       return Promise.resolve(false);
     }
@@ -72,7 +73,7 @@ const createBooksViewSlice = ({
     const revision = rows.revision;
     const isCurrent = () => !disposed && listGeneration === renderGeneration &&
       runtime.cache[name] === world && world.entries === entries && world.dom.entryList === entryList &&
-      rows.revision === revision && rows.generation === generation && (force || needsRows(name, world));
+      rows.revision === revision && rows.generation === generation && needsRows(name, world);
     rows.status = 'rendering';
     entryList.setAttribute('aria-busy', 'true');
     const loading = document.createElement('div');
@@ -82,26 +83,22 @@ const createBooksViewSlice = ({
     entryList.append(loading);
     const task = async () => {
       const staging = { ...world, dom: { ...world.dom, entry: {}, entryList: document.createElement('div') } };
+      const initialEditor = runtime.getCurrentEditor?.();
       const { sort, direction } = getBookSortChoice(name);
-      const sorted = runtime.sortEntries(Object.values(entries), sort, direction);
+      let sorted = runtime.sortEntries(Object.values(entries), sort, direction);
       const checkpoint = createWorkBudget({ maxItems: ENTRY_RENDER_BATCH_SIZE });
       for (const entry of sorted) {
         if (!isCurrent()) return false;
-        await runtime.renderEntry(entry, name, null, { world: staging });
+        runtime.renderEntry(entry, name, null, { world: staging });
         const pause = checkpoint();
         if (pause) await pause;
       }
       if (!isCurrent() || entryList.parentElement !== world.dom.root) return false;
-      // Size the editor before attaching thousands of rows. Finish every
-      // yielding batch first so editing and publishing share one UI task.
-      if (onPriorityRow && staging.dom.entry[priorityUid]) {
-        await onPriorityRow(staging.dom.entry[priorityUid].root, isCurrent);
-        if (!isCurrent() || entryList.parentElement !== world.dom.root) return false;
-      }
       // Sort controls remain available while a detached list is being built.
       const latest = getBookSortChoice(name);
       if (latest.sort !== sort || latest.direction !== direction) {
-        for (const entry of runtime.sortEntries(Object.values(entries), latest.sort, latest.direction)) {
+        sorted = runtime.sortEntries(Object.values(entries), latest.sort, latest.direction);
+        for (const entry of sorted) {
           staging.dom.entryList.append(staging.dom.entry[entry.uid].root);
         }
       }
@@ -115,8 +112,16 @@ const createBooksViewSlice = ({
         }
       }
       // The host keyboard observer scans each added node. Publish one populated
-      // list, keeping the direct children used by sorting and range selection.
-      // A pinned book may have been collapsed during a yield.
+      // list after all batches share the same current sort and query.
+      windows.storeOrder(world, sorted, latest);
+      const editor = runtime.getCurrentEditor?.();
+      if (initialEditor !== editor) {
+        for (const row of staging.dom.entryList.querySelectorAll('.stwid--state-active')) {
+          row.classList.remove('stwid--state-active');
+        }
+        if (editor?.name === name) staging.dom.entry[editor.uid]?.root.classList.add('stwid--state-active');
+      }
+      if (entryList.style) entryList.style.minHeight = '';
       for (const attribute of entryList.attributes) {
         if (attribute.name !== 'aria-busy') staging.dom.entryList.setAttribute(attribute.name, attribute.value);
       }
@@ -132,21 +137,86 @@ const createBooksViewSlice = ({
       if (rows.generation !== generation) return;
       rows.promise = null;
       loading.remove();
+      if (entryList.style) entryList.style.minHeight = '';
       entryList.removeAttribute('aria-busy');
       if (rows.status === 'rendering') rows.status = 'unmounted';
     });
     return rows.promise;
   };
-  const updateEntryDemand = async () => {
-    // Sequential work budgets prevent expanding many books from spawning many
-    // simultaneous row builders and starving input on mobile.
+  const collectDemand = () => {
+    windows.prune();
+    const demand = [];
     for (const [name, world] of Object.entries(runtime.cache)) {
-      if (disposed) return;
-      if (!needsRows(name, world)) releaseRows(name, world);
+      if (needsRows(name, world)) demand.push([name, world]);
+      else releaseRows(name, world);
     }
-    for (const [name, world] of Object.entries(runtime.cache)) {
-      if (disposed) return;
-      if (needsRows(name, world)) await ensureBookRows(name);
+    const selectedBook = listPanelState.selectFrom;
+    if (selectedBook != null && listPanelState.selectList?.length) {
+      const entries = runtime.cache[selectedBook]?.entries;
+      const remaining = listPanelState.selectList.filter(uid => entries?.[uid]);
+      if (!remaining.length) selectionDnDSlice()?.selectEnd();
+      else if (remaining.length !== listPanelState.selectList.length) {
+        listPanelState.selectList = remaining;
+        if (!entries[listPanelState.selectLast]) listPanelState.selectLast = null;
+      }
+    }
+    return demand;
+  };
+
+  const renderRows = (name, world, useWindows, options = {}) => {
+    const rows = world.rowRender;
+    // Preserve native drag ownership until dragend has cleared the source.
+    if (runtime.dom.books.stwidDragEntry && runtime.dom.books.stwidDragEntryBook === name) {
+      useWindows = Boolean(rows.window);
+    }
+    if (useWindows) {
+      if (rows.status !== 'windowed') releaseRows(name, world);
+      windows.mount(name, world);
+      if (options.priorityUid != null) {
+        return Promise.resolve(Boolean(rows.window.reveal(String(options.priorityUid))));
+      }
+      return Promise.resolve(true);
+    }
+    if (rows.window) {
+      // A yielding Full build may take several frames. Keep its scroll space
+      // reserved until the populated list replaces the temporary placeholder.
+      const height = rows.window.height();
+      releaseRows(name, world);
+      world.dom.entryList.style.minHeight = `${height}px`;
+    }
+    return ensureFullRows(name);
+  };
+
+  const ensureBookRows = (name, options = {}) => {
+    const world = runtime.cache[name];
+    if (disposed || !world) return Promise.resolve(false);
+    if (options.priorityUid != null && !windows.matchesEntry(name, options.priorityUid)) {
+      return Promise.resolve(false);
+    }
+    const demand = collectDemand();
+    if (!needsRows(name, world)) return Promise.resolve(false);
+    const useWindows = windows.useWindows(demand);
+    if (useWindows) {
+      // A direct reveal may cross the combined threshold. Register every
+      // expanded list before resolving the target's position in the scroller.
+      for (const [other, book] of demand) {
+        if (other !== name) renderRows(other, book, true);
+      }
+    }
+    return renderRows(name, world, useWindows, options);
+  };
+
+  const updateEntryDemand = async () => {
+    if (disposed) return;
+    const generation = ++demandGeneration;
+    const demand = collectDemand();
+    const useWindows = windows.useWindows(demand);
+    // Sequential work budgets prevent expanding many books from spawning many
+    // simultaneous Full builders and starving input on mobile.
+    for (const [name, world] of demand) {
+      if (disposed || generation !== demandGeneration) return;
+      if (runtime.cache[name] !== world || !needsRows(name, world)) continue;
+      await renderRows(name, world, useWindows);
     }
   };
   const isFolderGroupingEnabled = () => Boolean(runtime?.Settings?.instance?.featureFolderGrouping);
@@ -197,6 +267,7 @@ const createBooksViewSlice = ({
     // with no row at all. The caller drops it at insert time instead, so the
     // old row only ever goes away once a new one is ready to take its place.
     const previousWorld = runtime.cache[bookName];
+    if (previousWorld?.rowRender?.window) releaseRows(bookName, previousWorld);
     const previousRoot =
       pendingReplacementRoots.get(previousWorld) ?? previousWorld?.dom?.root ?? null;
     if (previousRoot) pendingReplacementRoots.set(world, previousRoot);
@@ -331,18 +402,16 @@ const createBooksViewSlice = ({
     add.addEventListener('click', async () => {
       const saveData = runtime.buildSavePayload(bookName);
       const newEntry = runtime.createWorldInfoEntry(bookName, saveData);
-      let entryRendered = false;
       let editorOpened = false;
       const rollbackOptimisticEntry = () => {
-        delete runtime.cache[bookName]?.entries?.[newEntry.uid];
-        if (entryRendered) {
-          const entryDom = runtime.cache[bookName]?.dom?.entry?.[newEntry.uid];
-          if (entryDom?.root?.parentElement) {
-            entryDom.root.remove();
-          }
-          if (runtime.cache[bookName]?.dom?.entry) {
-            delete runtime.cache[bookName].dom.entry[newEntry.uid];
-          }
+        const world = runtime.cache[bookName];
+        if (world) {
+          delete world.entries[newEntry.uid];
+          world.dom.entry[newEntry.uid]?.root?.remove();
+          delete world.dom.entry[newEntry.uid];
+          world.rowRender.revision++;
+          runtime.sortEntriesIfNeeded?.(bookName);
+          void runtime.updateEntryDemand?.();
         }
         if (editorOpened) {
           runtime.resetEditor?.();
@@ -355,11 +424,14 @@ const createBooksViewSlice = ({
           releaseRows(bookName, runtime.cache[bookName]);
         }
         if (runtime.cache[bookName].rowRender.status === 'mounted') {
-          await runtime.renderEntry(newEntry, bookName);
+          const row = runtime.renderEntry(newEntry, bookName);
+          if (!windows.matchesEntry(bookName, newEntry.uid)) {
+            row.classList.add('stwid--filter-query');
+            runtime.registerSearchRows?.(runtime.cache[bookName]);
+          }
+          runtime.sortEntriesIfNeeded?.(bookName);
         }
-        await runtime.openEntry?.(bookName, newEntry.uid);
-        entryRendered = true;
-        editorOpened = true;
+        editorOpened = await runtime.openEntry?.(bookName, newEntry.uid);
         await runtime.saveWorldInfo(bookName, saveData, true);
       } catch (err) {
         console.error('[STWID] add-entry: save failed, rolling back optimistic state.', err);
@@ -489,6 +561,7 @@ const createBooksViewSlice = ({
     const entryList = document.createElement('div');
     world.dom.entryList = entryList;
     entryList.classList.add('stwid--entry-list');
+    entryList.setAttribute('role', 'list');
     entryList.classList.add('stwid--state-collapsed');
 
     const head = buildBookHeader(name, world);
@@ -522,6 +595,7 @@ const createBooksViewSlice = ({
       !disposed && generation === renderGeneration && (options.isCurrent?.() ?? true);
     if (!isCurrent()) return false;
     runtime.dom.books.stwidDragEntryBook = null;
+    runtime.dom.books.stwidDragEntry = null;
     listPanelState.dragBookName = null;
     runtime.dom.books.classList.remove('stwid--state-dragging');
     runtime.dom.books.innerHTML = '';
@@ -558,10 +632,17 @@ const createBooksViewSlice = ({
     ensureBookRows,
     updateEntryDemand,
     releaseRows,
-    invalidate: () => { renderGeneration += 1; },
+    matchesEntry: windows.matchesEntry,
+    updateOrder: windows.updateOrder,
+    invalidate: () => {
+      renderGeneration += 1;
+      demandGeneration += 1;
+      windows.prune(true);
+    },
     cleanup: () => {
       disposed = true;
       renderGeneration += 1;
+      windows.prune(true);
       bookLoader.dispose();
     },
   };

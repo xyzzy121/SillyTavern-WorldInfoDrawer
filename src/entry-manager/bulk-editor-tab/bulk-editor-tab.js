@@ -14,6 +14,7 @@ import { createWorkBudget } from '../../shared/utils.js';
 import { BULK_APPLY_BATCH_SIZE } from './bulk-edit-row.helpers.js';
 import { createScopeMemory, entryManagerRowKey } from '../logic/logic.scope.js';
 import { closeOpenMultiselectDropdownMenus } from '../../shared/multiselect-dropdown.js';
+import { installManagerFind } from '../table/table.find.js';
 
 const resetBulkEditRow = (cleanupBulkEditRowRef) => {
   if (typeof cleanupBulkEditRowRef.current === 'function') {
@@ -54,7 +55,8 @@ const resetEntryManagerStateForRender = ({
   const editorPanelApi = getEditorPanelApi();
   editorPanelApi.resetEditorState();
 
-  dom.order.entries = {};
+  dom.order.entries = Object.create(null);
+  dom.order.memory = createScopeMemory();
   dom.order.filter.root = undefined;
   dom.order.filter.cancel = undefined;
   dom.order.filter.preview = undefined;
@@ -282,6 +284,7 @@ const renderEntryManager = async ({
     isRenderCurrent: current,
     createEntryManagerRowFilter,
     entries,
+    getLatestEntries: () => getEntryManagerEntries(book),
     entryManagerState,
     dom,
     cache,
@@ -363,13 +366,17 @@ const renderEntryManager = async ({
 
   entryManagerRootEl.append(entryManagerTabDockEl, entryManagerTabsEl, filterEl, orderTableWrapEl);
   dom.editor.append(entryManagerRootEl);
-  const memory = createScopeMemory();
+  const memory = dom.order.memory;
   memory.watch(dom.order.tbody, isRenderCurrent);
   dom.order.hydration?.start(orderTableWrapEl);
+  dom.order.disposeFind = installManagerFind({
+    dom, entryManagerState, entryManagerRootEl, entryManagerTabDockEl, displayToolbarEl,
+  });
 
   // Changing book eligibility is a view operation. Keep the toolbar, bulk
   // controls (including unapplied picker choices) and filter text in place.
   return async (current) => {
+    const anchor = dom.order.model?.anchor();
     if (orderTableWrapEl) {
       memory.capture(getEntryManagerRows(), isEntryManagerRowSelected);
       closeOpenMultiselectDropdownMenus(null, orderTableWrapEl);
@@ -379,7 +386,7 @@ const renderEntryManager = async ({
     dom.order.filter.cancel?.();
     dom.order.hydration?.dispose();
     dom.order.hydration = undefined;
-    dom.order.entries = {};
+    dom.order.entries = Object.create(null);
     // Finish any column reveal whose callback was cancelled with the old table.
     applyEntryManagerColumnVisibility(entryManagerRootEl);
     const columns = JSON.stringify(entryManagerState.columns);
@@ -392,7 +399,7 @@ const renderEntryManager = async ({
     const next = await buildTable(current, entries);
     if (!current() || !next?.contains(dom.order.tbody)) return;
     const checkpoint = createWorkBudget({ maxItems: BULK_APPLY_BATCH_SIZE });
-    for (const row of getEntryManagerRows()) {
+    for (const row of dom.order.model ? [] : getEntryManagerRows()) {
       memory.restore(row, setEntryManagerRowSelected, setEntryManagerRowFilterState, dom.order.filter.root?.stwidScriptMatches);
       const pause = checkpoint();
       if (pause) await pause;
@@ -405,6 +412,8 @@ const renderEntryManager = async ({
     refreshSelectionCount();
     entryManagerRootEl.append(next);
     dom.order.hydration?.start(next);
+    dom.order.model?.restoreAnchor(anchor);
+    dom.order.refreshFind?.();
     if (columns !== JSON.stringify(entryManagerState.columns)) applyEntryManagerColumnVisibility(entryManagerRootEl);
   };
 };
@@ -484,6 +493,11 @@ const createEntryManagerRenderer = ({
   let refreshTable;
   dom.order.cleanup = () => {
     refreshTable = undefined;
+    dom.order.disposeFind?.();
+    dom.order.disposeFind = undefined;
+    dom.order.memory = undefined;
+    dom.order.showAllRows = false;
+    dom.order.findKey = undefined;
     resetBulkEditRow(cleanupBulkEditRowRef);
   };
   let renderGeneration = 0;
@@ -598,6 +612,7 @@ const createEntryManagerRenderer = ({
         console.warn('[STWID] Entry Manager not ready; skipped the post-reload table refresh.');
         return;
       }
+      if (refreshTable) return renderEntryManagerForBook(entryManagerState.book ?? null, { scopeOnly: true });
       const selectedRowKeys = new Set(
         getEntryManagerRows().filter(isEntryManagerRowSelected).map(entryManagerRowKey),
       );

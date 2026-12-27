@@ -463,8 +463,7 @@ export function buildBulkCharacterFilterSection({
       // R18c — Clear all confirms at every selection size; Replace and Remove
       // never do. Cancelling or pressing Escape writes nothing at all.
       if (mode === MODE_CLEAR && !(await confirmClearAll(targets.length))) return;
-      if (mode === MODE_CLEAR && targets.some(({ tr }) =>
-        !isEntryManagerRowSelected(tr) || tr.classList.contains('stwid--state-filtered'))) return;
+      if (mode === MODE_CLEAR && targets.some(target => !isBulkTargetCurrent(target, cache))) return;
 
       const changes = [];
       for (let i = 0; i < targets.length; i++) {
@@ -488,11 +487,11 @@ export function buildBulkCharacterFilterSection({
           // R25b — a deleted key mirrors as `undefined`, exactly as the host does.
           mirrorEntryFieldsToOriginalData(cache[bookName], entryData, ['characterFilter']);
         },
-        applyToTarget({ tr, bookName, uid, entryData }) {
+        applyToTarget({ record, tr, bookName, uid, entryData }) {
           // The cell owns its own rendering; ask it to re-read rather than reach
           // into its DOM from here.
           if (!refreshCharacterFilterCell(bookName, uid, entryData)) {
-            refreshCharacterFilterRowFilters(tr, entryData);
+            refreshCharacterFilterRowFilters(record ?? tr, entryData);
           }
         },
       });

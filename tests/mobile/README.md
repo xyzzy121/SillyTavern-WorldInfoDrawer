@@ -27,12 +27,14 @@ then the additional performance regressions at 390 × 844:
 
 ```powershell
 npm test -- drawer.spec.mjs entry-manager.spec.mjs bulk-picker.spec.mjs
-npm test -- performance-regressions.spec.mjs loading-improvements.spec.mjs --project=chromium-390x844 --project=webkit-390x844
+npm test -- performance-regressions.spec.mjs loading-improvements.spec.mjs manager-window.spec.mjs drawer-window.spec.mjs --project=chromium-390x844 --project=webkit-390x844
 ```
 
-Together these commands run 110 cases. The loading tests cover repeated book
-expansion, Shift-selection, and edits to initially hidden columns before and
-after resizing. To check just deferred controls and keyboard interaction, run
+Together these commands run 132 cases. The large fixtures exercise Find,
+focus after row eviction, mobile Back, Auto and Full mode changes, drag
+reordering, overlapping UID changes, bulk edits across offscreen entries,
+search, range selection and host updates. To check just deferred controls
+and keyboard interaction, run
 
 ```powershell
 npm test -- performance-regressions.spec.mjs --project=chromium-390x844 --project=webkit-390x844 --grep 'manager first interaction'
@@ -80,7 +82,8 @@ npm test -- primary-lorebooks.spec.mjs --project=chromium-390x844 --project=webk
 node ./verify-primary-assignments.mjs
 ```
 
-The browser cases exercise the shared checkbox, its fallback location, primary
+These eight browser cases bring the complete suite to 218. They exercise
+the shared checkbox, its fallback location, primary
 book changes, native assignment menus, direct entry navigation, folder counts
 and the books actually saved by a folder bulk edit. They also disable and
 reactivate the companion within a page and verify the default after reload.

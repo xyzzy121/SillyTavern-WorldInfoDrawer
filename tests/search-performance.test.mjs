@@ -194,6 +194,29 @@ test('hidden primary books skip entry scans and use the current query on reveal'
   assert.equal(primary.dom.entry[0].root.classList.contains(filterClass), false);
 });
 
+test('a windowed search survives scrolling during a yield and records matches beyond the viewport', async () => {
+  const book = makeBook(500);
+  book.dom.entry = { 0: { root: new Element() } };
+  book.rowRender = { status: 'windowed', window: {}, revision: 4 };
+  const harness = await makeHarness({ Library: book });
+  const { controls } = harness;
+  controls.searchEntriesCheckbox.checked = true;
+  controls.search.value = 'needle 49';
+  harness.blockNextYield();
+  const running = controls.refreshSearchFilter();
+  delete book.dom.entry[0];
+  book.dom.entry[245] = { root: new Element() };
+  harness.releaseYield();
+  assert.equal(await running, true);
+  const { matches, revision } = book.rowRender.search;
+  assert.equal(revision, 4);
+  assert.deepEqual([...matches], ['49', ...Array.from({ length: 10 }, (_, i) => String(490 + i))]);
+  assert.equal(book.dom.entry[245].root.classList.contains(filterClass), false, 'no individual DOM writes');
+  controls.search.value = '';
+  await controls.refreshSearchFilter();
+  assert.equal(book.rowRender.search, null);
+});
+
 test('scoped save refresh avoids reading unchanged books after a completed query', async () => {
   const first = makeBook(1);
   const untouched = makeBook(1);
