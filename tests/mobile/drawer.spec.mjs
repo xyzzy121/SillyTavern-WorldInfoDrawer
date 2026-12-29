@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seedFixtures, openDrawer, openEntry, book, MAIN_BOOK, readBook, assertRuntimeErrors } from './helpers.mjs';
+import { openSheet, closeSheet, seedFixtures, openDrawer, openEntry, book, MAIN_BOOK, readBook, assertRuntimeErrors } from './helpers.mjs';
 
 test.beforeEach(async ({ page }) => { await seedFixtures(page); await openDrawer(page); });
 test.afterEach(async ({ page }, info) => { await assertRuntimeErrors(page, info); });
@@ -7,17 +7,34 @@ test.afterEach(async ({ page }, info) => { await assertRuntimeErrors(page, info)
 test('browse tabs, search, edit and persist, back and close', async ({ page }, info) => {
   const failed = [];
   page.on('response', r => { if (r.status() >= 400 && !r.url().includes('SillyTavern-FilesPluginApi')) failed.push(`${r.status()} ${r.url()}`); });
-  for (const tab of ['lorebooks', 'folders', 'visibility', 'sorting', 'search', 'settings']) {
-    await expect(page.locator(`.stwid--icon-tab__button[data-tab-id="${tab}"]`)).toHaveAccessibleName(tab[0].toUpperCase() + tab.slice(1));
-    await page.locator(`.stwid--icon-tab__button[data-tab-id="${tab}"]`).tap();
-    await expect(page.locator(`.stwid--icon-tab__content[data-tab-id="${tab}"]`)).toBeVisible();
+  await expect(page.locator('.stwid--icon-tab__bar')).toBeHidden();
+  const tools = await openSheet(page, 'tools');
+  for (const tab of ['lorebooks', 'folders', 'visibility', 'sorting', 'settings']) {
+    await expect(tools.locator(`.stwid--icon-tab__content[data-tab-id="${tab}"]`)).toBeVisible();
   }
-  await page.locator('.stwid--icon-tab__button[data-tab-id="search"]').tap();
+  const badge = page.locator('.stwid--tools-open .stwid--filter-count');
+  const initial = Number(await badge.textContent());
+  const visibility = tools.getByRole('button', { name: 'Visibility filters', exact: true });
+  await visibility.tap();
+  const active = tools.locator('button[data-mode="allActive"]');
+  await active.tap();
+  await expect(active).toHaveAttribute('aria-pressed', 'true');
+  await expect(badge).toHaveText(String(initial + 1));
+  // The first Escape belongs to the nested menu. The sheet remains open.
+  await active.focus();
+  await page.keyboard.press('Escape');
+  await expect(visibility).toHaveAttribute('aria-expanded', 'false');
+  await expect(visibility).toBeFocused();
+  await expect(tools).toBeVisible();
+  await visibility.press('Enter');
+  await tools.locator('button[data-mode="allBooks"]').tap();
+  await expect(badge).toHaveText(String(initial));
+  await closeSheet(page);
   await page.getByRole('searchbox', { name:'Search books', exact:true }).fill('Book 12');
   await expect(book(page, 'Mobile QA — Book 12')).toBeVisible();
   await expect(book(page, 'Mobile QA — Book 02')).toBeHidden();
-  await page.getByRole('searchbox', { name:'Search books', exact:true }).fill('');
-  await page.locator('.stwid--icon-tab__button[data-tab-id="settings"]').tap();
+  await page.getByRole('button', { name: 'Clear search' }).tap();
+  await expect(page.getByRole('searchbox', { name: 'Search books' })).toHaveValue('');
   await openEntry(page);
   const title = page.locator('.stwid--editor textarea[name="comment"]');
   const content = page.locator('.stwid--editor textarea[name="content"]');
@@ -56,7 +73,12 @@ test('failed save preserves draft on Back, close, rotation and guarded navigatio
   await page.locator('.stwid--mobile-back-btn').tap();
   await expect(title).toHaveValue('Unsaved mobile draft');
   await expect(title).toBeVisible();
-  await expect(page.locator('#toast-container')).toContainText('Unsaved edits');
+  await page.locator('.stwid--mobile-back-btn').tap();
+  const warning = page.locator('.stwid--draft-warning');
+  await expect(warning).toHaveCount(1);
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText('Unsaved edits');
+  await expect(page.locator('#toast-container .toast').filter({ hasText: 'Unsaved edits' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close World Info', exact: true }).tap();
   await expect(page.locator('.stwid--body[data-extension-src]')).toBeHidden();
   await openDrawer(page);
@@ -76,8 +98,7 @@ test('failed save preserves draft on Back, close, rotation and guarded navigatio
   await expect(title).toHaveValue('Unsaved mobile draft');
   await page.setViewportSize(info.project.use.viewport);
   await page.screenshot({path:info.outputPath('draft-preserved.png')});
-  // The host stacks guard warnings over Back on some viewports. Dismiss them
-  // through their normal tap-to-close behavior before exercising recovery.
+  // The desktop guard checks above still use the host's desktop toasts.
   const warnings = page.locator('#toast-container .toast');
   while (true) {
     const count = await warnings.count();
@@ -98,4 +119,5 @@ test('failed save preserves draft on Back, close, rotation and guarded navigatio
     await page.locator('.stwid--mobile-back-btn').tap();
     await expect(page.locator('.stwid--list')).toBeVisible({timeout:500});
   }).toPass({timeout:8000});
+  await expect(warning).toBeHidden();
 });

@@ -29,13 +29,26 @@ If WorldInfoDrawer is already installed, replace its existing extension folder i
 
 ### Primary character lorebooks
 
-World Info Drawer 2.4.0 and [Hide Primary Lorebooks 1.1.0](https://github.com/xyzzy121/SillyTavern-HidePrimaryLorebooks) share one **Show primary character lorebooks** checkbox. Find it under **Visibility** or, if that tab is hidden in settings, above the book list. It starts unchecked on each page load. Both extensions work independently. With an older or disabled companion the Drawer keeps its usual filters.
+World Info Drawer 2.4.0 and [Hide Primary Lorebooks 1.1.0](https://github.com/xyzzy121/SillyTavern-HidePrimaryLorebooks) share one **Show primary character lorebooks** checkbox. Find it under **Visibility** on desktop or **Tools → Visibility** on a phone. If that tab is hidden, the checkbox stays available above the desktop book list or inside **Tools**. It starts unchecked on each page load. Both extensions work independently. With an older or disabled companion the Drawer keeps its usual filters.
 
 While unchecked, the Drawer hides books used as primary lore by any character, including shared and active books. This applies to All Books, All Active, search, Add Lorebooks and Entry Manager. Checking the box makes primary books available under the other filters. A book linked only as additional lore stays eligible.
 
 Visibility changes leave your active books, chat, character and persona assignments intact. All books remain available in SillyTavern's assignment menus. A direct link can still open a hidden entry. The Drawer continues to load the full library.
 
 **Whole-folder commands include hidden books.** Rename, export, move out and delete use the complete membership. Delete Folder shows the total and hidden primary counts and defaults to moving books out. The folder activation toggle and Entry Manager use visible books. Changing visibility during a bulk edit can stop remaining saves. It cannot cancel a save already sent to SillyTavern.
+
+### Using the Drawer on a phone
+
+The compact layout applies automatically at widths up to 1,000 CSS pixels, including landscape and narrow desktop windows. It uses your existing settings and theme.
+
+- **Search** stays above the list. Check **Entries** to include titles and keywords once you type two characters. The × clears your query. **Tools** groups lorebook, folder, visibility, sorting and settings controls. Its badge counts active filters, including hidden primary lorebooks. You can still hide individual tabs in Extension Settings.
+- Open the **three-dot menu** beside a book or folder to see its full name and choose **New Entry** or **New Book in Folder**. The activation checkbox and expand button stay in the list.
+- **Tap an entry’s text** to edit its title, primary keywords and content. Use **Focus** for more writing space. Expand the four sections below the content for activation, matching, recursion, timing and other settings. If changes haven’t saved, **Back to Books** keeps your draft open and shows a warning. The switch on an entry row toggles it. Its three-dot menu lets you edit, select or change strategy.
+- **Check an entry** to start selecting. Tap other rows in the same book to add or remove them. For a range, select the first entry, tap **Range**, then tap the last one. This includes offscreen matches and skips filtered entries. Earlier selections survive a search. Tap **Range** again to cancel the pending range or **Done** to clear the selection.
+- **Move**, **Copy** and **Delete** act on the entire selection. The bottom bar counts selected entries and shows how many are hidden by filters. The destination picker searches all available books independently of the Drawer search. Choose the current book with **Copy** to duplicate entries. Hidden primary books stay out of the picker. Delete always asks for confirmation on mobile. Move and Copy also ask when some selected entries are hidden.
+- **Entry Manager** keeps column headings and entry names in view while you scroll. Use **Display** for columns, sorting, filters and rendering, **Find** to jump within matching entries, and **Bulk Edit** to change the selected matches. Closing Bulk Edit preserves unapplied values while Manager stays open. Tap **Move** to go up, down, first or last in the filtered order. You can also drag the grip.
+
+Close a sheet using its ×, the backdrop or Escape. Scrolling the sheet keeps it open. See the [mobile screenshots and test instructions](tests/mobile/README.md).
 
 ### 🖥️ Better editing flow
 
@@ -68,7 +81,7 @@ Under **Extension Settings → WorldInfo Drawer → Rendering**, choose **Auto**
 
 - In Entry Manager, click **Find** or press **Ctrl+Shift+F** (**Cmd+Shift+F** on Mac). Search the current filter results by book, title, displayed keys or visible column text. Enter `uid:0` for an exact UID. **Enter** moves forward, **Shift+Enter** goes back and **Escape** returns to your previous control.
 - Selecting, filtering, sorting and applying a bulk edit still work across the entire eligible set. You can scroll away from an entry without losing its selection. In the Drawer, Shift-click includes entries between the two endpoints even if search hides them. Check the hidden count before confirming deletion.
-- Browser Find (**Ctrl+F** or **Cmd+F**) can only see text present on the page. For one session, turn on **Show all rows** in Entry Manager's **Display** tab or the Drawer's **Lorebooks** tab. If Lorebooks is hidden, look above the book list. Close that view to reset the override. Choose **Full** in settings to keep this behavior across sessions. Large lists will take longer to open.
+- Browser Find (**Ctrl+F** or **Cmd+F**) can only see text present on the page. For one session, turn on **Show all rows** in Entry Manager's **Display** controls or the Drawer's **Lorebooks** tab. On mobile, open **Tools** to find it. If Lorebooks is hidden, the checkbox stays in Tools on mobile and above the book list on desktop. Close the Drawer or Manager to reset its override. Choose **Full** in settings to keep this behavior across sessions. Large lists will take longer to open.
 - A direct link opens the requested entry even if your filters hide it. The filters and lorebook assignments stay unchanged. For a visible entry, the Drawer reveals its row when you return from the mobile editor.
 
 ### 🏷️ Fill empty titles

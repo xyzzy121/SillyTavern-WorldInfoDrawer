@@ -369,6 +369,88 @@ const buildMobileEditorTitleBar = (
   headerContent.replaceChildren(topRow, headerControls);
 };
 
+// Keep all controls inside the original form. The host and other extensions
+// retain their nodes, change handlers, Select2 instances and UID bindings.
+const groupMobileEditorSettings = (editDom) => {
+  const edit = editDom.querySelector('.inline-drawer-content > .world_entry_edit');
+  const keywords = edit?.querySelector('[name="keywordsAndLogicBlock"]');
+  if (!edit || !keywords?.querySelector('.keyprimary') || !edit.querySelector('textarea[name="content"]')) return;
+  const get = selector => editDom.querySelector(selector);
+  const sections = [];
+  const addSection = (id, label, controls, describe) => {
+    const nodes = controls.filter(Boolean);
+    if (!nodes.length) return;
+    const details = document.createElement('details');
+    details.className = 'stwid--editor-section';
+    details.dataset.section = id;
+    const summary = document.createElement('summary');
+    const hint = document.createElement('span');
+    hint.className = 'stwid--section-hint';
+    summary.append(label, hint);
+    const body = document.createElement('div');
+    body.className = 'stwid--section-body';
+    body.append(...nodes);
+    details.append(summary, body);
+    edit.append(details);
+    const refresh = () => {
+      const text = describe().filter(Boolean).join(' · ');
+      if (hint.textContent !== text) hint.textContent = text;
+    };
+    details.addEventListener('toggle', refresh);
+    sections.push({ details, refresh });
+  };
+
+  const value = name => get('[name="' + name + '"]')?.value;
+  const checked = name => get('[name="' + name + '"]')?.checked;
+  const strategy = { constant: 'Constant', normal: 'Normal', vectorized: 'Vectorized' };
+  const groupRow = get('.stwid--editor-group-section')?.parentElement;
+  const filtersRow = get('.stwid--editor-character-tag-filter-section')?.parentElement;
+  const automation = get('[name="automationId"]')?.closest('.world_entry_form_control');
+  addSection('activation', 'Activation and insertion', [
+    get('.stwid--editor-main-settings-row'), get('.stwid--editor-header-context-row'),
+  ], () => [
+    strategy[value('entryStateSelector')], 'Order ' + value('order'), value('probability') + '%',
+  ]);
+  addSection('matching', 'Matching and filtering', [
+    keywords.querySelector(':scope > :has([name="entryLogicType"])'),
+    keywords.querySelector(':scope > .keysecondary'),
+    get('[name="perEntryOverridesBlock"]'), filtersRow,
+    get('.userSettingsInnerExpandable')?.closest('.inline-drawer'),
+  ], () => {
+    const count = ['characterFilter', 'triggers'].reduce((n, name) =>
+      n + (get('select[name="' + name + '"]')?.selectedOptions.length ?? 0), 0);
+    return [
+      value('scanDepth') ? 'Scan depth ' + value('scanDepth') : 'Global scan depth',
+      get('textarea[name="keysecondary"]')?.value && 'Optional keys',
+      count && (count + (count === 1 ? ' filter' : ' filters')),
+    ];
+  });
+  addSection('recursion', 'Recursion and budget', [
+    get('.stwid--editor-content-settings-section'),
+  ], () => [
+    checked('ignoreBudget') ? 'Ignore budget' : 'Use budget',
+    checked('excludeRecursion') && 'Non-recursable',
+    checked('preventRecursion') && 'Prevent further recursion',
+    checked('delay_until_recursion') && 'Delayed',
+  ]);
+  addSection('advanced', 'Groups, timing and advanced options', [
+    groupRow, automation,
+  ], () => [
+    value('group') || 'No group',
+    ...['sticky', 'cooldown', 'delay'].map(name => Number(value(name)) > 0 && name + ' ' + value(name)),
+    value('automationId') && 'Automation',
+  ]);
+  const actions = get('.stwid--editor-actions-row');
+  if (actions) edit.append(actions);
+
+  // Content, title and primary keywords never change a section summary.
+  for (const { details, refresh } of sections) {
+    refresh();
+    details.addEventListener('input', refresh);
+    details.addEventListener('change', refresh);
+  }
+};
+
 export const applyMobileHeaderLayout = (editDom) => {
   if (!shouldUseMobileEditorLayout()) return;
 
@@ -412,4 +494,5 @@ export const applyMobileHeaderLayout = (editDom) => {
   moveMobileTimingControls(editDom);
   annotateMobileKeywordsAndFiltersSection(editDom);
   annotateMobileFilterSections(editDom);
+  groupMobileEditorSettings(editDom);
 };

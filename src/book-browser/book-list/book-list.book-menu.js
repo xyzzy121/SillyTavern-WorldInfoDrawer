@@ -203,16 +203,23 @@ const createBookMenuUiHelpers = ({
     menu.append(buildDeleteBookMenuItem(name, closeMenu, { deleteBook }));
   };
 
-  const buildBookMenuTrigger = (name) => {
+  const buildBookMenuTrigger = (name, addEntry) => {
     const menuTrigger = createBookMenuTriggerButton();
     menuTrigger.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
       openContextMenu({
         trigger: menuTrigger,
+        title: name,
         label: `Book menu: ${name}`,
         event,
         build: (menu, closeMenu) => {
+          if (addEntry) menu.append(createBookMenuActionItem({
+            itemClass: 'stwid--menu-new',
+            iconClass: 'fa-plus',
+            labelText: 'New Entry',
+            onClick: addEntry,
+          }));
           appendCoreBookMenuItems(menu, name, closeMenu);
           appendIntegrationMenuItems(menu, name, closeMenu);
         },

@@ -19,6 +19,8 @@ import {
   world_names,
 } from './shared/st-host.js';
 import { Settings, SORT, SORT_DIRECTION } from './shared/settings.js';
+import { closeMobileSheet, followDrawerViewport } from './shared/mobile-sheet.js';
+import { mountMobileSelection } from './book-browser/book-list/mobile-selection.js';
 import { initSplitter } from './drawer.splitter.js';
 import { initEditorPanel } from './editor-panel/editor-panel.js';
 import { initBookBrowser } from './book-browser/book-browser.js';
@@ -173,7 +175,12 @@ const wireMobileBackButton = ({ dom, editorPanelApi, getCurrentEditor, mobileBac
 
     const currentEditor = getCurrentEditor();
     if (currentEditor && editorPanelApi.isDirty(currentEditor.name, currentEditor.uid)) {
-      toastr.warning('Unsaved edits detected. Save or discard changes before returning to Books.');
+      if (dom.draftWarning) {
+        dom.draftWarning.hidden = false;
+        dom.draftWarning.textContent = 'Unsaved edits. Keep this entry open until your changes are saved.';
+      } else {
+        toastr.warning('Unsaved edits detected. Save or discard changes before returning to Books.');
+      }
       return;
     }
 
@@ -308,6 +315,7 @@ const buildAndAttachDrawerDom = ({
 
   const listPanelApi = initBookBrowser({
     editorPanel: editorPanelApi,
+    closeMobileSheet,
     primaryLorebooks,
     isPrimaryBookHidden: primaryLorebooks.isHidden,
     getCurrentEditor,
@@ -368,6 +376,9 @@ const buildAndAttachDrawerDom = ({
 
   const selectionState = listPanelApi.getSelectionState();
   setSelectionState.current = selectionState;
+  dom.mobileSelection = mountMobileSelection({
+    list, selection: selectionState, api: listPanelApi, primary: primaryLorebooks, Popup,
+  });
   wireWorldEntrySelectionContext({
     dom,
     cache,
@@ -444,6 +455,7 @@ const wireCloseButton = ({ dom, drawerContent }) => {
 
 const registerUnloadCleanup = ({
   primaryLorebooks,
+  removeViewportListeners,
   removeKeyboardShortcuts,
   observerCleanup,
   editorPanelApiRef,
@@ -454,6 +466,7 @@ const registerUnloadCleanup = ({
     'beforeunload',
     () => {
       removeKeyboardShortcuts();
+      removeViewportListeners();
       primaryLorebooks.cleanup();
       observerCleanup.cleanup();
       editorPanelApiRef.current?.cleanup?.();
@@ -539,7 +552,7 @@ const mountDrawerUI = ({
   });
 
   const removeKeyboardShortcuts = installDrawerKeyboardShortcuts({
-    cache,
+    mobileSelection: dom.mobileSelection,
     Popup,
     loadWorldInfo,
     saveWorldInfo,
@@ -552,6 +565,7 @@ const mountDrawerUI = ({
   wireCloseButton({ dom, drawerContent });
 
   const observerCleanup = installDrawerObservers({
+    closeSheets: closeMobileSheet,
     getListPanelApi: () => listPanelApi,
     drawerContent,
     cache,
@@ -563,6 +577,7 @@ const mountDrawerUI = ({
 
   registerUnloadCleanup({
     primaryLorebooks,
+    removeViewportListeners: followDrawerViewport(drawerContent),
     removeKeyboardShortcuts,
     observerCleanup,
     editorPanelApiRef,

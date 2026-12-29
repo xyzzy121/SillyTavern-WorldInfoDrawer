@@ -421,6 +421,7 @@ async function renderHarness({ saveWorldInfo = async () => {}, ensureCustomDispl
   const { createEntryManagerRenderer } = await loadModule('../src/entry-manager/bulk-editor-tab/bulk-editor-tab.js', {
     './bulk-editor-tab.sections.js': sections,
     '../table/table.find.js': { installManagerFind() {} },
+    '../mobile-manager.js': { installMobileManager() {} },
     '../logic/logic.scope.js': { createScopeMemory, entryManagerRowKey },
     '../../shared/multiselect-dropdown.js': { closeOpenMultiselectDropdownMenus() {} },
     '../../shared/book-reload.js': { registerBookReloadHooks() {} },

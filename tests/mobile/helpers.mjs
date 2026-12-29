@@ -61,6 +61,12 @@ export async function seedFixtures(page) {
   page.on('requestfailed', request => events.push({kind:'requestfailed', url:request.url(), error:request.failure()?.errorText}));
   await loadHost(page);
   await page.evaluate(async ({ main, longBook, folder }) => {
+    // This bootstrap document is replaced as soon as seeding finishes. Avoid
+    // starting a delayed host settings write just as WebKit unloads it.
+    // The reloaded page under test still uses normal settings persistence.
+    const { saveSettingsDebounced } = await import('/script.js');
+    const { cancelDebounce } = await import('/scripts/utils.js');
+    cancelDebounce(saveSettingsDebounced);
     const wi = await import('/scripts/world-info.js');
     const headers = SillyTavern.getContext().getRequestHeaders();
     const names = [main, longBook, ...Array.from({ length: 12 }, (_, i) => `Mobile QA — Book ${String(i + 1).padStart(2, '0')}`)];
@@ -73,6 +79,12 @@ export async function seedFixtures(page) {
         constant: uid % 3 === 0, vectorized: uid % 3 === 1,
       }]));
       const data = { entries, metadata: { folder: i === 0 || i === 2 ? folder : '', mobileQaMarker: 'preserve-me' } };
+      // The host may still have a debounced migration save from loading the
+      // previous test's new entry. An immediate save cancels that queued write.
+      if (i === 0 && wi.worldInfoCache.has(main)) {
+        await wi.saveWorldInfo(main, data, true);
+        continue;
+      }
       const response = await fetch('/api/worldinfo/edit', { method: 'POST', headers, body: JSON.stringify({ name: names[i], data }) });
       if (!response.ok) throw new Error(`Fixture save failed: ${response.status}`);
     }
@@ -99,6 +111,25 @@ export async function assertRuntimeErrors(page, info) {
     && new URL(e.url).pathname.includes('/SillyTavern-FilesPluginApi/');
   expect(events.filter(e => e.kind === 'http' && !optionalFilesWatcherMissing(e))).toEqual([]);
   expect(events.filter(e => e.kind === 'requestfailed' && !/abort|cancel/i.test(e.error || '') && !(info.title.includes('failed save') && new URL(e.url).pathname === '/api/worldinfo/edit'))).toEqual([]);
+}
+
+export const sheet = (page, kind) => page.locator(`dialog.stwid--sheet[open][data-sheet="${kind}"]`);
+export const tools = page => page.locator('.stwid--tools-open');
+export const managerDock = page => page.locator('.stwid--entry-manager > .stwid--icon-tab__dock');
+export const tableScroller = page => page.locator('.stwid--entry-manager > .stwid--order-table-wrap');
+
+export async function openSheet(page, kind) {
+  const trigger = kind === 'tools' ? tools(page) : managerDock(page).locator(`button[data-tab-id="${kind}"]`);
+  await trigger.tap();
+  await expect(sheet(page, kind)).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  return sheet(page, kind);
+}
+
+export async function closeSheet(page) {
+  const modal = page.locator('dialog.stwid--sheet[open]');
+  await modal.locator('.stwid--sheet-close').tap();
+  await expect(modal).toHaveCount(0);
 }
 
 export async function openDrawer(page) {

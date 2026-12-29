@@ -132,8 +132,8 @@ body.stwid-- #WorldInfo > .stwid--body.stwid--state-loading::after {
 @media screen and (width <= 1000px) {
   body.stwid-- #WorldInfo {
     width: 100vw;
-    height: 100dvh;
-    top: 0; /* full viewport height must not retain the host's top-bar offset */
+    height: var(--stwid-viewport-height, 100dvh);
+    top: var(--stwid-viewport-top, 0);
   }
 
   body.stwid-- #WorldInfo > .stwid--body {
@@ -1074,6 +1074,7 @@ button.stwid--collapseToggle {
 .stwid--books .stwid--entry {
   display: flex;
   gap: 0.5em;
+  padding-inline-end: 0.5em; /* former gap before the empty actions slot */
   border-bottom: 2px solid var(--SmartThemeBorderColor);
   margin-left: 0.25em;
   overflow: hidden;
@@ -2287,7 +2288,7 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
     min-width: 0;
   }
 
-  .stwid--editor .stwid--ams > .inline-drawer-content {
+  .stwid--editor .stwid--ams.stwid--ams-open > .inline-drawer-content {
     display: grid !important; /* override: lay AMS settings out as a grid over the collapsed-flex base rule on mobile */
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem 1rem;
@@ -3376,8 +3377,10 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
   .stwid--entry-manager {
     width: 100%;
     max-width: none;
-    overflow: hidden auto; /* override: make the entry manager root the single touch-scroll container on mobile */
-    touch-action: pan-y;
+    /* One scrollport on both axes keeps the native sticky header and
+       the identity column in sync during momentum scrolling. */
+    overflow: hidden;
+    touch-action: pan-x pan-y;
     overscroll-behavior: contain;
   }
 
@@ -3395,10 +3398,9 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
 
   .stwid--order-table-wrap {
     width: 100%;
-    flex: 0 0 auto; /* override: no longer the flex-shrink target now the root scrolls; take natural content height instead of collapsing */
-    overflow-x: auto;
+    overflow: auto;
     touch-action: pan-x pan-y;
-    overscroll-behavior-x: contain; /* leave vertical swipes to the manager root */
+    overscroll-behavior: contain;
   }
 
   .stwid--bulk-edit-row {
@@ -3411,16 +3413,7 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
     min-width: 100%;
   }
 
-  .stwid--order-table tr :is(th, td)[data-col='drag'] {
-    position: sticky;
-    left: 0;
-    z-index: 2;
-    background-color: var(--primaryBgCol, var(--SmartThemeBlurTintColor));
-  }
 
-  .stwid--order-table thead th[data-col='drag'] {
-    z-index: 3;
-  }
 }
 
 @media screen and (width <= 768px) {
@@ -3808,5 +3801,1181 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
   .stwid--order-table {
     background-color: var(--SmartThemeBlurTintColor);
     background-color: rgb(from var(--SmartThemeBlurTintColor) r g b / 1);
+  }
+}
+
+/* 9) Compact layout. The JS breakpoint in mobile-sheet.js matches the drawer. */
+.stwid--tools-open,
+.stwid--search-clear,
+.stwid--selection-bar,
+.stwid--entry-more,
+.stwid--menu-title,
+.stwid--manager-move,
+.stwid--manager-count {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  body.stwid-- #WorldInfo {
+    /* Hidden overflow is programmatically scrollable. A nested input's
+       scrollIntoView must not push the host heading and Back off-screen. */
+    overflow: clip;
+    --stwid-surface: rgb(from var(--SmartThemeBlurTintColor) r g b / 1);
+    --stwid-line: color-mix(in srgb, var(--SmartThemeBodyColor) 15%, transparent);
+    --stwid-tint: color-mix(in srgb, var(--SmartThemeBodyColor) 6%, transparent);
+    --stwid-accent: color-mix(in srgb, var(--SmartThemeQuoteColor) 20%, transparent);
+    padding-top: max(5px, env(safe-area-inset-top));
+    padding-left: max(5px, env(safe-area-inset-left));
+    padding-right: max(5px, env(safe-area-inset-right));
+    padding-bottom: max(5px, env(safe-area-inset-bottom));
+  }
+
+  #WorldInfo .stwid--touch-button:not([hidden]),
+  #WorldInfo .stwid--mobile-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4em;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0.3em 0.6em;
+    margin: 0;
+    border: 1px solid var(--stwid-line);
+    border-radius: var(--stwid-radius-l);
+    background: var(--stwid-tint);
+    color: inherit;
+    font: inherit;
+    font-size: 0.92em;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  #WorldInfo .stwid--touch-button:is(:active, [aria-pressed="true"]) {
+    background: var(--stwid-accent);
+    border-color: var(--SmartThemeQuoteColor);
+  }
+
+  #WorldInfo .stwid--touch-button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  #WorldInfo :is(.stwid--sheet, .stwid--list, .stwid--entry-manager) :focus-visible {
+    outline: var(--stwid-focus-ring);
+    outline-offset: -2px;
+  }
+
+  #WorldInfo .stwid--sheet[open] {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    position: fixed;
+    inset: var(--sheet-top) auto auto var(--sheet-left);
+    height: var(--sheet-height);
+    width: var(--sheet-width);
+    max-width: none;
+    max-height: none;
+    padding: max(6px, env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--SmartThemeBodyColor);
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .stwid--sheet::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+
+  .stwid--sheet-surface {
+    display: flex;
+    flex-direction: column;
+    max-height: 84%;
+    width: min(100%, 42rem);
+    min-width: 0;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+    background: var(--SmartThemeBlurTintColor);
+    background-color: var(--stwid-surface);
+    border: 1px solid var(--stwid-line);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -4px 24px #0003;
+    overflow: hidden;
+  }
+
+  .stwid--sheet-compact .stwid--sheet-surface {
+    max-height: 100%;
+  }
+
+  .stwid--sheet-header,
+  .stwid--sheet-footer:not(:empty) {
+    flex: none;
+    display: flex;
+    gap: 0.5em;
+    align-items: center;
+    padding: 0.25em 0.8em;
+  }
+
+  .stwid--sheet-header {
+    justify-content: space-between;
+    border-bottom: 1px solid var(--stwid-line);
+    font-size: 1.05em;
+  }
+
+  .stwid--sheet-header strong {
+    overflow-wrap: anywhere;
+    max-height: min(4.5em, calc(var(--sheet-height) * 0.2));
+    overflow-y: auto;
+  }
+
+  #WorldInfo .stwid--sheet-close:not([hidden]) {
+    background: transparent;
+    border-color: transparent;
+    flex: 0 0 44px;
+  }
+
+  .stwid--sheet-body {
+    padding: 0.65em 0.8em;
+    overflow: hidden auto;
+    min-height: 0;
+    overscroll-behavior: contain;
+    scroll-padding-block: 0.6em;
+  }
+
+  .stwid--sheet-footer:not(:empty) {
+    border-top: 1px solid var(--stwid-line);
+    padding-top: 0.5em;
+    flex-wrap: wrap;
+  }
+
+  #WorldInfo .stwid--sheet :is(.menu_button, .stwid--menu-item, select, .text_pole):not([hidden]) {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: max(1rem, 16px);
+    margin: 0;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--multiselect-dropdown__wrap {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--multiselect-dropdown__menu.stwid--state-active {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    max-height: none;
+    flex-basis: 100%;
+    box-shadow: none;
+  }
+
+  /* Persistent Search. Only the original Search panel is outside Tools. */
+  #WorldInfo .stwid--filter {
+    flex: none;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.35em;
+    padding-block: 0.3em 0.55em;
+    border-bottom: 1px solid var(--stwid-line);
+  }
+
+  #WorldInfo .stwid--filter .stwid--icon-tab {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  #WorldInfo .stwid--filter > .stwid--icon-tab > :not([data-tab-id="search"]),
+  #WorldInfo .stwid--filter .stwid--icon-tab__bar,
+  #WorldInfo .stwid--filter [hidden] {
+    display: none;
+  }
+
+  #WorldInfo .stwid--filter [data-tab-id="search"]:not([hidden]) {
+    display: block;
+    order: -1;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  #WorldInfo .stwid--filter [data-tab-id="search"] .stwid--browser-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.45em;
+    margin: 0;
+    padding: 0;
+  }
+
+  #WorldInfo .stwid--filter .stwid--search {
+    grid-area: 1 / 1;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    margin: 0;
+    border-radius: var(--stwid-radius-l);
+    padding-inline: 0.6em;
+    font-size: max(1rem, 16px);
+  }
+
+  #WorldInfo .stwid--search::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  #WorldInfo .stwid--filter .stwid--has-query .stwid--search {
+    padding-right: 44px;
+  }
+
+  #WorldInfo .stwid--search-clear:not([hidden]) {
+    grid-area: 1 / 1;
+    justify-self: end;
+    position: relative;
+    background: transparent;
+    border: none;
+  }
+
+  #WorldInfo .stwid--search-entries,
+  #WorldInfo .stwid--sheet :is(.stwid--show-all-rows, .stwid--show-primary):not([hidden]) {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 0.3em;
+    cursor: pointer;
+    margin: 0;
+  }
+
+  #WorldInfo .stwid--tools-open {
+    flex: none;
+    margin-left: auto;
+    font-weight: 600;
+  }
+
+  .stwid--filter-count:not([hidden]) {
+    display: grid;
+    place-items: center;
+    font-size: 0.82em;
+    min-width: 1.4em;
+    height: 1.4em;
+    border-radius: 1em;
+    color: var(--stwid-surface);
+    background: var(--SmartThemeBodyColor);
+  }
+
+  #WorldInfo .stwid--sheet[data-sheet="tools"] .stwid--icon-tab {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85em;
+  }
+
+  #WorldInfo .stwid--sheet[data-sheet="tools"] .stwid--icon-tab__content:not([hidden]) {
+    display: grid;
+    gap: 0.2em;
+    border-bottom: 1px solid var(--stwid-line);
+    padding-bottom: 0.55em;
+  }
+
+  #WorldInfo .stwid--sheet[data-sheet="tools"] [data-tab-id="settings"] {
+    border: 0;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--browser-row,
+  #WorldInfo .stwid--sheet .stwid--browser-row .stwid--field-group:not([hidden]) {
+    display: flex;
+    gap: 0.4em;
+    padding: 0;
+    margin: 0;
+    flex-wrap: wrap;
+    border: none;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--browser-row .stwid--field-group__label {
+    position: static;
+    line-height: 1.4;
+    font-size: 0.92em;
+    font-weight: 600;
+    flex: 1 0 100%;
+    padding: 0;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--browser-row .menu_button:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 1 6em;
+    width: auto;
+    max-width: 100%;
+    gap: 0.4em;
+    height: auto;
+    white-space: normal;
+    padding: 0.45em;
+    line-height: 1.2;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--browser-row .menu_button::after {
+    content: attr(aria-label);
+    font-family: var(--mainFontFamily, sans-serif);
+    font-size: 0.9em;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  #WorldInfo .stwid--sheet [data-tab-id="settings"] .fa-pen-to-square::after {
+    content: "Entry Manager";
+  }
+
+  #WorldInfo .stwid--sheet .stwid--browser-row :is(.stwid--global-sorting, .stwid--sort-select,
+    .stwid--individual-sorting, .stwid--per-book-sort-buttons) {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 360px) {
+  #WorldInfo .stwid--tools-open i {
+    display: none;
+  }
+}
+
+/* Keep the desktop action strip and drag affordances in their original order. */
+.stwid--activation-target {
+  display: contents;
+}
+
+@media (width > 1000px) {
+  .stwid--blocker .stwid--context-menu .stwid--menu-new {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .stwid--context-menu .stwid--menu-title {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    padding: 0.4em;
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+  }
+
+  #WorldInfo .stwid--books :is(.stwid--head, .stwid--folder-header) {
+    min-height: 50px;
+    align-items: center;
+    gap: 0.35em;
+    padding: 0.15em 0 0.15em 0.3em;
+    margin: 0;
+    opacity: 1;
+  }
+
+  #WorldInfo .stwid--books .stwid--book {
+    border-bottom: 1px solid var(--stwid-line);
+  }
+
+  #WorldInfo .stwid--books :is(.stwid--head .stwid--title, .stwid--folder-label) {
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: hidden;
+  }
+
+  #WorldInfo .stwid--books .stwid--head .stwid--title {
+    padding-block: 12px;
+    min-height: 44px;
+  }
+
+  #WorldInfo .stwid--books .stwid--actions {
+    gap: 0;
+    flex: none;
+  }
+
+  #WorldInfo .stwid--books .stwid--actions .stwid--add,
+  #WorldInfo .stwid--books .stwid--status .stwid--strategy {
+    display: none;
+  }
+
+  #WorldInfo .stwid--books .stwid--source-links:not(.stwid--state-empty) {
+    max-width: 2.6em;
+    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 0.85em;
+  }
+
+  #WorldInfo .stwid--books .stwid--source-icon {
+    margin: 0;
+  }
+
+  #WorldInfo .stwid--books :is(.stwid--selector, .stwid--activation-target, .stwid--enabled) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    flex: 0 0 44px;
+    cursor: pointer;
+    font-size: 1.1em;
+    opacity: 1;
+  }
+
+  #WorldInfo .stwid--books :is(.stwid--actions .stwid--action, .stwid--entry, .stwid--status) {
+    opacity: 1;
+  }
+
+  #WorldInfo .stwid--books .stwid--entry {
+    gap: 0;
+    margin: 0;
+    padding-inline-end: 0;
+    min-height: 54px;
+    align-items: center;
+    border-bottom: 1px solid var(--stwid-line);
+    cursor: pointer;
+  }
+
+  #WorldInfo .stwid--books .stwid--entry .stwid--body {
+    min-width: 0;
+    min-height: 44px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    line-height: 1.28;
+  }
+
+  #WorldInfo .stwid--books .stwid--entry .stwid--key {
+    font-size: 0.88em;
+    font-style: normal;
+  }
+
+  #WorldInfo .stwid--entry .stwid--selector:not([aria-checked="true"]) .stwid--icon {
+    width: 0.95em;
+    height: 0.95em;
+    border: 1.5px solid currentColor;
+    border-radius: 3px;
+    color: var(--SmartThemeEmColor);
+  }
+
+  #WorldInfo .stwid--entry .stwid--selector[aria-checked="false"] .stwid--icon::before {
+    content: none;
+  }
+
+  #WorldInfo .stwid--entry .stwid--selector[aria-checked="true"] {
+    color: var(--SmartThemeQuoteColor);
+  }
+
+  #WorldInfo .stwid--entry:has(.fa-toggle-off) .stwid--body {
+    opacity: 0.7;
+  }
+
+  #WorldInfo .stwid--books .stwid--entry-more:not([hidden]) {
+    flex: 0 0 44px;
+    width: 44px;
+    border: none;
+    background: transparent;
+    font-family: "Font Awesome 6 Free", "Font Awesome 7 Free";
+    font-weight: 900;
+    gap: 0.35em;
+    padding: 0;
+  }
+
+  #WorldInfo .stwid--entry-more::after {
+    content: "";
+    order: -1;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #56be89;
+  }
+
+  #WorldInfo .stwid--status:has(option[value="constant"]:checked) + .stwid--entry-more::after {
+    background: #639df5;
+  }
+
+  #WorldInfo .stwid--status:has(option[value="vectorized"]:checked) + .stwid--entry-more::after {
+    border-radius: 2px;
+    transform: rotate(45deg);
+    background: #c094ed;
+  }
+
+  #WorldInfo .stwid--selecting .stwid--entry :is(.stwid--status, .stwid--entry-more) {
+    display: none;
+  }
+
+  #WorldInfo .stwid--books .stwid--entry.stwid--state-selected {
+    background-color: var(--stwid-accent);
+    box-shadow: inset 3px 0 var(--SmartThemeQuoteColor);
+  }
+
+  .stwid--selection-bar:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.3em;
+    flex: none;
+    padding: 0.3em 0;
+    border-top: 1px solid var(--stwid-line);
+    align-items: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stwid--selection-summary {
+    grid-column: 1 / span 3;
+    font-size: 0.92em;
+    font-weight: 600;
+    padding-left: 0.3em;
+  }
+
+  #WorldInfo .stwid--selection-bar .stwid--touch-button {
+    padding-inline: 0.2em;
+    gap: 0.2em;
+    overflow-wrap: anywhere;
+  }
+
+  #WorldInfo .stwid--selection-done:not([hidden]) {
+    background: var(--stwid-accent);
+    font-weight: bold;
+  }
+
+  #WorldInfo .stwid--selection-delete:not([hidden]) {
+    border-color: color-mix(in srgb, var(--stwid-exclude-color) 45%, transparent);
+    background: color-mix(in srgb, var(--stwid-exclude-color) 12%, transparent);
+  }
+
+  #WorldInfo .stwid--sheet:is([data-sheet="entry"], [data-sheet="move"]) .stwid--sheet-body,
+  #WorldInfo .stwid--destinations {
+    display: grid;
+    gap: 0.4em;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #WorldInfo .stwid--sheet:is([data-sheet="entry"], [data-sheet="move"], [data-sheet="destination"]) .stwid--sheet-body button {
+    justify-content: flex-start;
+    overflow-wrap: anywhere;
+    text-align: start;
+    gap: 0.65em;
+    font-size: 1em;
+  }
+
+  .stwid--sheet[data-sheet="entry"] .stwid--sheet-body strong {
+    padding: 0.5em 0 0.15em;
+  }
+
+  #WorldInfo .stwid--destination-search {
+    position: sticky;
+    top: 0;
+    width: 100%;
+    z-index: 1;
+    background: var(--stwid-surface);
+    border: 1px solid var(--stwid-line);
+    border-radius: var(--stwid-radius-l);
+    padding-inline: 0.6em;
+  }
+
+  .stwid--destinations {
+    margin-top: 0.5em;
+  }
+}
+
+@media (min-width: 610px) and (max-width: 1000px) {
+  .stwid--selection-bar:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr) repeat(5, minmax(74px, 6em));
+  }
+
+  .stwid--selection-summary {
+    grid-column: auto;
+  }
+
+  .stwid--selection-done {
+    order: 1;
+  }
+}
+
+/* The grouped form can remain mounted on a wider screen if an unsaved
+   edit blocks rebuilding it. Keep those controls usable until it is saved. */
+.stwid--editor .stwid--editor-section {
+  width: 100%;
+  min-width: 0;
+  border-top: 1px solid var(--stwid-line, var(--SmartThemeBorderColor));
+}
+
+.stwid--editor-section > summary {
+  min-height: 48px;
+  padding: 0.65em 0.4em;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+
+.stwid--editor-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.stwid--editor-section > summary::before {
+  content: "";
+  display: inline-block;
+  width: 0.46em;
+  height: 0.46em;
+  border-right: 2px solid;
+  border-bottom: 2px solid;
+  margin: 0 0.75em 0.1em 0.15em;
+  transform: rotate(-45deg);
+}
+
+.stwid--editor-section[open] > summary::before {
+  transform: translateY(-0.1em) rotate(45deg);
+  color: var(--SmartThemeQuoteColor);
+}
+
+.stwid--section-hint {
+  display: block;
+  font-size: 0.86em;
+  font-weight: 400;
+  margin-top: 0.25em;
+  padding-left: 1.7em;
+  color: color-mix(in srgb, var(--SmartThemeBodyColor) 55%, var(--SmartThemeEmColor));
+}
+
+.stwid--editor-section[open] .stwid--section-hint {
+  display: none;
+}
+
+.stwid--editor-section .stwid--section-body {
+  display: grid;
+  gap: 0.6em;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0.2em 0.3em 0.85em;
+}
+
+.stwid--editor-section .stwid--section-body :is(.flexGap10, .stwid--editor-group-section) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55em;
+}
+
+.stwid--editor-section .stwid--section-body :is(.flexGap10, .stwid--editor-group-section) > * {
+  min-width: 0;
+}
+
+.stwid--draft-warning {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  #WorldInfo .stwid--draft-warning:not([hidden]) {
+    display: block;
+    flex: none;
+    margin: 0.25em 0;
+    padding: 0.45em 0.65em;
+    border-left: 3px solid var(--stwid-warning-color);
+    background: var(--stwid-accent);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+  }
+
+  #WorldInfo .stwid--mobile-back-btn {
+    margin-bottom: 0.25em;
+    font-weight: 600;
+  }
+
+  #WorldInfo .stwid--editor .stwid--editor-title-row {
+    gap: 0.35em;
+    align-items: center;
+  }
+
+  #WorldInfo .stwid--editor .stwid--editor-content-header-row {
+    gap: 0.25em;
+    padding: 0;
+  }
+
+  #WorldInfo .stwid--editor .stwid--editor-header-toggle-slot,
+  #WorldInfo .stwid--editor .world_entry :is(.killSwitch, .stwid--focus-toggle, .editor_maximize),
+  #WorldInfo .stwid--editor .stwid--unfocus-toggle,
+  #WorldInfo .stwid--editor .stwid--editor-actions-row > .menu_button {
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #WorldInfo .stwid--editor:not(.stwid--focus) .world_entry :is(.killSwitch, .editor_maximize, .stwid--focus-toggle) {
+    display: inline-flex;
+  }
+
+  #WorldInfo .stwid--editor:not(.stwid--focus) .world_entry :is(.text_pole, .select2-selection) {
+    font-size: max(1rem, 16px);
+    min-height: 44px;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  #WorldInfo .stwid--editor .world_entry textarea[name="content"] {
+    line-height: 1.4;
+    font-size: max(1rem, 16px);
+    padding: 0.5em;
+  }
+
+  #WorldInfo .stwid--editor:not(.stwid--focus) .world_entry textarea[name="content"] {
+    min-height: clamp(9em, 28dvh, 22em);
+  }
+
+  #WorldInfo .stwid--editor .stwid--editor-section :is(.checkbox, .checkbox_label, .userSettingsInnerExpandable) {
+    min-height: 44px;
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
+
+  #WorldInfo .stwid--editor-section .stwid--section-body > .world_entry_form_control > select {
+    width: 100%;
+  }
+
+  #WorldInfo .stwid--editor-section .stwid--section-body .stwid--editor-main-settings-row input {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  #WorldInfo .stwid--editor .stwid--editor-actions-row {
+    gap: 1em;
+    padding: 0.4em;
+    border-top: 1px solid var(--stwid-line);
+  }
+
+  #WorldInfo .stwid--editor.stwid--focus :is(.stwid--editor-section, .stwid--editor-actions-row) {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  /* The dock and Find are outside the table's two-axis scrollport. */
+  #WorldInfo .stwid--entry-manager > :is(.stwid--icon-tab, .stwid--script-filter) {
+    display: none;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__dock {
+    padding: 0.25em 0;
+    align-items: center;
+    gap: 0.25em;
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__bar {
+    flex: 2.2 1 0;
+    gap: 0.25em;
+    border: none;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0.3em;
+    margin: 0;
+    border: 1px solid var(--stwid-line);
+    border-radius: var(--stwid-radius-l);
+    gap: 0.4em;
+    background-color: var(--stwid-tint);
+    opacity: 1;
+    color: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__button > span {
+    display: inline;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__button[aria-expanded="true"] {
+    border-color: var(--SmartThemeQuoteColor);
+    background: var(--stwid-accent);
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--manager-find:not([hidden]) {
+    padding-top: 0;
+  }
+
+  #WorldInfo .stwid--manager-find input {
+    font-size: max(16px, 1rem);
+    min-height: 44px;
+  }
+
+  #WorldInfo .stwid--manager-count {
+    flex: 1 0 100%;
+    display: block;
+    text-align: center;
+    font-size: 0.88em;
+    padding: 0.1em 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--icon-tab__content {
+    display: block;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet :is(.stwid--bulk-edit-row, .stwid--order-action-bar) {
+    padding: 0;
+    margin: 0;
+    gap: 0.6em;
+    overflow: visible;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet :is(.stwid--row-content-wrap, .stwid--row-content-wrap section) {
+    display: grid;
+    gap: 0.6em;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet h4 {
+    margin: 0.45em 0 0;
+    padding: 0.4em 0;
+    border-bottom: 1px solid var(--stwid-line);
+    font-size: 1em;
+    font-weight: bold;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--field-group {
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    border: none;
+    gap: 0.35em;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet :is(.stwid--bulk-edit-label, .stwid--field-group__label) {
+    position: static;
+    flex: 1 0 100%;
+    background: none;
+    padding: 0;
+    font-size: 0.9em;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--field-group :is(.text_pole, .stwid--table-sort, .stwid--input-wrap, .stwid--multiselect-dropdown__wrap, .stwid--column-visibility) {
+    flex: 1 1 7em;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--column-visibility {
+    flex-wrap: wrap;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--field-group .stwid--multiselect-dropdown__button {
+    width: 100%;
+    max-width: none;
+    justify-content: center;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--script-filter :is(.stwid--main, .stwid--script) {
+    min-width: 0;
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--script-filter.stwid--state-active {
+    height: auto;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--field-group .killSwitch,
+  #WorldInfo .stwid--entry-manager .stwid--sheet [data-action-label],
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--order-action-bar :is(.fa-eye, .fa-eye-slash, .fa-filter).menu_button {
+    display: inline-flex;
+    gap: 0.5em;
+    width: auto;
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0.4em 0.6em;
+    border-radius: var(--stwid-radius-m);
+  }
+
+  #WorldInfo .stwid--sheet [data-action-label]::after,
+  #WorldInfo .stwid--sheet .stwid--order-action-bar :is(.fa-eye, .fa-eye-slash, .fa-filter).menu_button::after {
+    content: attr(data-action-label);
+    font: 500 0.9em/1.25 var(--mainFontFamily, sans-serif);
+    white-space: normal;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--order-action-bar .menu_button.fa-eye::after {
+    content: "Hide keywords";
+  }
+
+  #WorldInfo .stwid--sheet .stwid--order-action-bar .menu_button.fa-eye-slash::after {
+    content: "Show keywords";
+  }
+
+  #WorldInfo .stwid--sheet .stwid--order-action-bar .menu_button.fa-filter::after {
+    content: "Script filter";
+  }
+
+  #WorldInfo .stwid--sheet .stwid--sheet-footer [data-field="applyAll"] {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: fit-content;
+  }
+
+  #WorldInfo .stwid--sheet .stwid--sheet-footer .stwid--manager-count {
+    flex: 1 1 7em;
+    text-align: start;
+  }
+
+  #WorldInfo .stwid--sheet [data-field="applyAll"] .stwid--bulk-edit-label {
+    display: none;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet [data-field="applyAll"] .menu_button {
+    width: 100%;
+    background: var(--stwid-accent);
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--toggleWrap {
+    display: flex;
+    flex-direction: row;
+    gap: 0.5em;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--toggleWrap label {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: 1.1em;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--sheet .stwid--order-start-spacing-pair {
+    display: grid;
+    gap: 0.35em;
+    width: 100%;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11em), 1fr));
+  }
+
+  /* The first controls scroll away before the entry identity pins. At least
+     half the width remains available for editing, even on a 320px screen. */
+  #WorldInfo .stwid--order-table-wrap {
+    --identity-width: clamp(112px, 37vw, 195px);
+    scroll-padding-top: 52px;
+    scroll-padding-left: var(--identity-width);
+    isolation: isolate;
+  }
+
+  #WorldInfo .stwid--order-table thead {
+    z-index: 3;
+    background-color: var(--stwid-surface);
+  }
+
+  #WorldInfo .stwid--order-table tr > :is(td, th) {
+    padding: 0.2em 0.3em;
+    box-sizing: border-box;
+  }
+
+  #WorldInfo .stwid--order-table thead th {
+    height: 48px;
+    font-size: max(13px, 0.85rem);
+    overflow-wrap: anywhere;
+  }
+
+  #WorldInfo .stwid--order-table thead th:is([data-col="strategy"], [data-col="position"],
+    [data-col="outlet"], [data-col="group"], [data-col="automationId"]) {
+    width: 10rem;
+    min-width: 10rem;
+  }
+
+  #WorldInfo .stwid--order-table thead th:is([data-col="characterFilter"], [data-col="recursion"]) {
+    min-width: 15rem;
+    width: 15rem;
+  }
+
+  #WorldInfo .stwid--order-table thead .stwid--column-header {
+    white-space: nowrap;
+  }
+
+  #WorldInfo .stwid--order-table tr > [data-col="entry"] {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--stwid-surface);
+    width: var(--identity-width);
+    min-width: var(--identity-width);
+    max-width: var(--identity-width);
+    box-shadow: inset -1px 0 var(--stwid-line);
+    overflow: hidden;
+  }
+
+  #WorldInfo .stwid--order-table tr.stwid--find-match > [data-col="entry"] {
+    box-shadow: inset 3px 0 var(--SmartThemeQuoteColor);
+  }
+
+  #WorldInfo .stwid--order-table tr td .stwid--entry {
+    width: calc(var(--identity-width) - 0.65em);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #WorldInfo .stwid--order-table tr td .stwid--entry :is(.stwid--comment-link, .stwid--book, .stwid--key) {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+    white-space: normal;
+    margin: 0;
+  }
+
+  #WorldInfo .stwid--order-table tr td .stwid--entry .stwid--comment-link {
+    min-height: 44px;
+    -webkit-line-clamp: 2;
+    font-size: max(14px, 0.92rem);
+    font-weight: 600;
+    padding-top: 0.2em;
+  }
+
+  #WorldInfo .stwid--order-table tr td .stwid--entry :is(.stwid--key, .stwid--book) {
+    font-size: max(12px, 0.8rem);
+  }
+
+  #WorldInfo .stwid--order-table tr td .stwid--entry .stwid--key {
+    font-style: normal;
+  }
+
+  #WorldInfo .stwid--order-table tr > :is([data-col="select"], [data-col="enabled"], [data-col="drag"]) {
+    min-width: 44px;
+    width: 44px;
+    padding: 0;
+  }
+
+  #WorldInfo .stwid--order-table tr > [data-col="drag"] {
+    width: 54px;
+    min-width: 54px;
+  }
+
+  #WorldInfo .stwid--order-table .stwid--order-move-button {
+    display: none;
+  }
+
+  #WorldInfo .stwid--order-table .stwid--order-move {
+    gap: 0;
+  }
+
+  #WorldInfo .stwid--order-table :is(.stwid--order-move .stwid--sortable-handle, .stwid--order-select, .stwid--enabled,
+    .stwid--manager-move, .stwid--order-filter-button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    margin: 0;
+    opacity: 1;
+    font-size: 1em;
+  }
+
+  #WorldInfo .stwid--order-table .stwid--order-move .stwid--sortable-handle::before {
+    position: static;
+    content: "\f7a4";
+    width: auto;
+    height: auto;
+    transform: none;
+    color: inherit;
+  }
+
+  #WorldInfo .stwid--order-table :is(.stwid--order-select, .stwid--enabled) {
+    font-size: max(16px, 1rem);
+  }
+
+  #WorldInfo .stwid--order-table .stwid--manager-move {
+    width: 52px;
+    font: inherit;
+    font-size: 0.85em;
+    background: var(--stwid-tint);
+    color: inherit;
+    border: 1px solid var(--stwid-line);
+    border-radius: var(--stwid-radius-m);
+    cursor: pointer;
+  }
+
+  #WorldInfo .stwid--order-table td[data-col="drag"][data-stwid-pending] {
+    font-size: 0;
+    height: 88px;
+  }
+
+  #WorldInfo .stwid--order-table td[data-col="drag"][data-stwid-pending]::before {
+    display: block;
+    content: "☰\a Move";
+    white-space: pre;
+    font: 13px/44px var(--mainFontFamily, sans-serif);
+  }
+
+  #WorldInfo .stwid--order-table :is(input:not([type="checkbox"]), select, .stwid--character-filter-trigger) {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: max(16px, 1rem);
+  }
+
+  #WorldInfo .stwid--order-table .stwid--column-header {
+    gap: 0.2em;
+    justify-content: center;
+  }
+}
+
+/* On wide phones, place Back beside the three Manager actions to keep
+   another line of the comparison table in view, even while using Find. */
+@media (min-width: 610px) and (max-width: 1000px) {
+  #WorldInfo .stwid--editor-panel:has(> .stwid--editor > .stwid--entry-manager) {
+    --back-width: max(9.5rem, 23%);
+    position: relative;
+  }
+
+  #WorldInfo .stwid--editor-panel:has(> .stwid--editor > .stwid--entry-manager) > .stwid--mobile-back-btn {
+    position: absolute;
+    top: 0.25rem;
+    left: 0;
+    width: var(--back-width);
+    z-index: 5;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__dock > .stwid--icon-tab__bar {
+    margin-left: calc(var(--back-width) + 0.3rem);
+  }
+}
+
+@media (max-width: 430px) {
+  #WorldInfo .stwid--order-table [data-col="strategy"] .stwid--column-header {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 360px) {
+  /* Leave room for the first strategy picker beside the entry name before
+     horizontal scrolling. Grip, Move, selection and enabled stay 44px wide. */
+  #WorldInfo .stwid--order-table-wrap {
+    --identity-width: clamp(100px, 100vw - 220px, 132px);
+  }
+
+  #WorldInfo .stwid--order-table tr > [data-col="drag"] {
+    width: 44px;
+    min-width: 44px;
+  }
+
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__dock > .stwid--icon-tab__button i,
+  #WorldInfo .stwid--entry-manager .stwid--icon-tab__bar > .stwid--icon-tab__button i {
+    display: none;
   }
 }

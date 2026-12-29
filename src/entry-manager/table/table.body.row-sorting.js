@@ -71,6 +71,25 @@ function moveRowByOneStepInFilteredList({
   });
 }
 
+export function createMoveMenuButton({ row, dom, getVisibleEntryManagerRows, updateCustomOrderFromDom }) {
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'stwid--manager-move';
+  trigger.textContent = 'Move';
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  trigger.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    dom.order.mobile?.showMoveOptions({
+      trigger, row, rows: getVisibleEntryManagerRows(),
+      move: (direction, mode) => moveRowAndSyncCustomOrder({
+        row, direction, mode, dom, getVisibleEntryManagerRows, updateCustomOrderFromDom,
+      }),
+    });
+  });
+  return trigger;
+}
+
 export function createMoveButton({
   row,
   direction,
@@ -211,7 +230,9 @@ function wireWindowDrag({ model, tbody, delay, begin, finish, cancel }) {
     if (handle.hasAttribute('data-stwid-pending')) {
       const bounds = handle.getBoundingClientRect();
       const fraction = (event.clientY - bounds.top) / bounds.height;
-      if (fraction < 1 / 3 || fraction > 2 / 3) return;
+      // A pending touch cell shows the grip above the Move button.
+      if (window.matchMedia?.('(max-width: 1000px)').matches
+        ? fraction >= 0.5 : fraction < 1 / 3 || fraction > 2 / 3) return;
     }
     event.preventDefault();
     tbody.setPointerCapture(event.pointerId);

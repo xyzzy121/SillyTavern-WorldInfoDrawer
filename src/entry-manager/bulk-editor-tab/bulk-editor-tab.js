@@ -14,6 +14,7 @@ import { createWorkBudget } from '../../shared/utils.js';
 import { BULK_APPLY_BATCH_SIZE } from './bulk-edit-row.helpers.js';
 import { createScopeMemory, entryManagerRowKey } from '../logic/logic.scope.js';
 import { closeOpenMultiselectDropdownMenus } from '../../shared/multiselect-dropdown.js';
+import { installMobileManager } from '../mobile-manager.js';
 import { installManagerFind } from '../table/table.find.js';
 
 const resetBulkEditRow = (cleanupBulkEditRowRef) => {
@@ -373,6 +374,11 @@ const renderEntryManager = async ({
     dom, entryManagerState, entryManagerRootEl, entryManagerTabDockEl, displayToolbarEl,
   });
 
+  dom.order.mobile = installMobileManager({
+    root: entryManagerRootEl, dock: entryManagerTabDockEl, tabs: entryManagerTabsEl, filter: filterEl,
+  });
+  refreshSelectionCount();
+
   // Changing book eligibility is a view operation. Keep the toolbar, bulk
   // controls (including unapplied picker choices) and filter text in place.
   return async (current) => {
@@ -493,6 +499,8 @@ const createEntryManagerRenderer = ({
   let refreshTable;
   dom.order.cleanup = () => {
     refreshTable = undefined;
+    dom.order.mobile?.dispose();
+    dom.order.mobile = undefined;
     dom.order.disposeFind?.();
     dom.order.disposeFind = undefined;
     dom.order.memory = undefined;

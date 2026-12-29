@@ -1,3 +1,4 @@
+import { mountMobileTools } from './mobile-tools.js';
 import { createSearchRow, mountSearchTabContent } from './browser-tabs.search-tab.js';
 import {
   BOOK_VISIBILITY_MODES,
@@ -149,6 +150,7 @@ const createIconTabElements = ({
     iconTabBar.append(button);
 
     const content = createTabPanel({ tabId: tab.id });
+    content.setAttribute('aria-label', tab.label);
     tabContents.push(content);
     tabContentsById.set(tab.id, content);
     iconTab.append(content);
@@ -205,7 +207,7 @@ const buildIconTabBar = (runtimeState, visibilityRow, sortingRow, searchRow) => 
   for (const tabId of Settings.instance.hiddenTabs) {
     applyTabHidden(tabId, true);
   }
-  return { iconTab, applyTabHidden, lorebooks: tabContentsById.get(TAB_IDS.LOREBOOKS) };
+  return { iconTab, tabContentsById, applyTabHidden, lorebooks: tabContentsById.get(TAB_IDS.LOREBOOKS) };
 };
 
 const createDocumentClickSubscription = () => {
@@ -244,6 +246,7 @@ const createRenderingOverride = (runtime, { iconTab, lorebooks }) => {
     const target = lorebooks.hidden ? iconTab : lorebooks;
     if (label.parentElement !== target) target.append(label);
     label.hidden = Settings.instance.drawerRendering === 'full';
+    runtime.dom.updateTools?.();
   };
   const reset = () => {
     if (!input.checked) return;
@@ -291,7 +294,9 @@ const createFilterBarSlice = ({
   let primaryControl = null;
   let renderingOverride = null;
   let searchControls = null;
+  let cleanupTools = null;
   const setupFilter = (bookListContainer) => {
+    cleanupTools?.();
     searchControls?.cleanup();
     const filter = document.createElement('div');
     {
@@ -335,6 +340,7 @@ const createFilterBarSlice = ({
           },
         });
       }
+      cleanupTools = mountMobileTools({ filter, ...builtTabBar, searchControls, runtime, listPanelState });
       runtime.applyActiveFilter?.();
       bookListContainer.append(filter);
     }
@@ -347,10 +353,13 @@ const createFilterBarSlice = ({
     }
     primaryControl?.update();
     renderingOverride?.update();
+    runtime.dom.updateTools?.();
   };
 
   return {
     cleanup: () => {
+      cleanupTools?.();
+      cleanupTools = null;
       primaryControl?.cleanup();
       primaryControl = null;
       renderingOverride?.cleanup();

@@ -100,3 +100,39 @@ test('optimistic settings and host replacements keep search, current ordering an
   await slice.updateEntryDemand();
   assert.deepEqual(order(world), ['1500', '500']);
 });
+
+test('a collapse and filter can supersede a paused Expand All without remounting stale windows', async () => {
+  let resume;
+  const pause = new Promise(resolve => { resume = resolve; });
+  let announcePause;
+  const paused = new Promise(resolve => { announcePause = resolve; });
+  let checks = 0;
+  const { slice, runtime } = await makeBooksView({
+    checkpoint: () => {
+      if (++checks !== 400) return null;
+      announcePause();
+      return pause;
+    },
+  });
+  for (let i = 0; i < 500; ++i) {
+    const name = 'Book ' + i;
+    await slice.renderBook(name, null, { entries: entries(name, 2) });
+    runtime.cache[name].dom.name.click();
+  }
+  const books = Object.values(runtime.cache);
+  const expanding = slice.updateEntryDemand();
+  assert.ok(await Promise.race([paused.then(() => true), expanding.then(() => false)]),
+    'Expected an opportunity for input during Expand All');
+  assert.equal(books[0].rowRender.status, 'windowed');
+  assert.equal(books.at(-1).rowRender.status, 'unmounted');
+
+  // With just the last book visible, the new scope fits without virtualization.
+  books[0].dom.name.click();
+  for (const world of books.slice(1, -1)) world.dom.root.classList.add('stwid--filter-query');
+  await slice.updateEntryDemand();
+  resume();
+  await expanding;
+  assert.ok(books.slice(0, -1).every(world => world.rowRender.status === 'unmounted'));
+  assert.equal(books.at(-1).rowRender.status, 'mounted');
+  assert.deepEqual(mounted(books.at(-1)), ['0', '1']);
+});

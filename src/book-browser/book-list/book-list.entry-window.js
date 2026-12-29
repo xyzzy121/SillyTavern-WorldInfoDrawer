@@ -1,6 +1,7 @@
 import { createRowWindow, DRAWER_THRESHOLD } from '../../shared/row-window.js';
 
 const ENTRY_HEIGHT = 41;
+const MOBILE_ENTRY_HEIGHT = 54;
 const entryIncludes = (entry, query) =>
   `${entry.comment ?? ''}\n${(entry.key ?? []).join(', ')}`.toLowerCase().includes(query);
 
@@ -80,7 +81,7 @@ export function createEntryWindows({ runtime, listPanelState, getBookSortChoice 
       rows.window = createRowWindow({
         container: dom.entryList,
         root: () => runtime.dom.books,
-        estimate: ENTRY_HEIGHT,
+        estimate: ENTRY_HEIGHT, mobileEstimate: MOBILE_ENTRY_HEIGHT,
         mount: uid => runtime.renderEntry(world.entries[uid], name, null, { attach: false }),
         unmount: (uid, row) => {
           if (dom.entry[uid]?.root === row) delete dom.entry[uid];

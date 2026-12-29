@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertRuntimeErrors, book, LONG_FOLDER, MAIN_BOOK, openDrawer, readBook, reloadHost, seedFixtures } from './helpers.mjs';
+import { openSheet, closeSheet, assertRuntimeErrors, book, LONG_FOLDER, MAIN_BOOK, openDrawer, readBook, reloadHost, seedFixtures } from './helpers.mjs';
 
 const PRIMARY = 'Mobile QA — Book 02';
 const OTHER = 'Mobile QA — Book 03';
@@ -11,7 +11,9 @@ const option = (page, select) => page.locator(`${select} option`).filter({ hasTe
 
 async function linkPrimary(page) {
   await openDrawer(page);
-  await page.locator('.stwid--icon-tab__button[data-tab-id="visibility"]').click();
+  const mobile = page.viewportSize().width <= 1000;
+  if (mobile) await openSheet(page, 'tools');
+  else await page.locator('.stwid--icon-tab__button[data-tab-id="visibility"]').click();
   await expect(page.locator(drawerToggle)).toBeVisible();
   await expect(book(page, PRIMARY)).toBeVisible();
   await page.evaluate(async name => {
@@ -25,6 +27,7 @@ async function linkPrimary(page) {
   }, PRIMARY);
   await expect(book(page, PRIMARY)).toBeHidden();
   await expect(book(page, OTHER)).toBeVisible();
+  if (mobile) await closeSheet(page);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -35,11 +38,44 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }, info) => { await assertRuntimeErrors(page, info); });
 
+test('a change in primary ownership updates open destinations and clears a hidden source without writing', async ({ page }) => {
+  const writes = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/api/worldinfo/edit')) writes.push(request.postDataJSON().name);
+  });
+  const setPrimary = name => page.evaluate(async name => {
+    const { characters, eventSource, eventTypes } = SillyTavern.getContext();
+    characters.find(c => c.avatar === 'primary-test.png').data.extensions.world = name;
+    await eventSource.emit(eventTypes.CHARACTER_PAGE_LOADED);
+  }, name);
+  await book(page, OTHER).locator('.stwid--head > .stwid--title').tap();
+  await book(page, OTHER).locator('.stwid--selector').first().tap();
+  const bar = page.locator('.stwid--selection-bar');
+  await bar.getByRole('button', { name: 'Move' }).tap();
+  const modal = page.locator('dialog[data-sheet="destination"]');
+  const destination = modal.getByRole('button', { name: PRIMARY, exact: true });
+  await expect(modal).toBeVisible();
+  await expect(destination).toHaveCount(0);
+  await modal.getByRole('searchbox').fill('Book 02');
+  await setPrimary('');
+  await expect(destination).toBeVisible();
+  await setPrimary(PRIMARY);
+  await expect(destination).toHaveCount(0);
+  await expect(modal.getByRole('searchbox')).toHaveValue('Book 02');
+  await setPrimary(OTHER);
+  await expect(modal).toHaveCount(0);
+  await expect(bar).toBeHidden();
+  expect(writes).toEqual([]);
+});
+
 test('the checkbox follows the Visibility tab setting and folder lists track shared ownership', async ({ page }) => {
+  await openSheet(page, 'tools');
   const setting = page.locator('#stwid-hidden-tab-visibility');
   const checkbox = page.locator(drawerToggle);
   const visibilityTab = page.locator('.stwid--icon-tab__content[data-tab-id="visibility"]');
   const folder = page.locator('.stwid--folder').filter({ has: page.locator('.stwid--folder-label', { hasText: LONG_FOLDER }) }).first();
+  const badge = page.locator('.stwid--filter-count');
+  await expect(badge).toHaveText('1');
   await expect(visibilityTab.locator(drawerToggle)).toBeVisible();
   await setting.evaluate(el => el.click());
   await expect(visibilityTab.locator(drawerToggle)).toHaveCount(0);
@@ -47,10 +83,12 @@ test('the checkbox follows the Visibility tab setting and folder lists track sha
   await checkbox.focus();
   await page.keyboard.press('Space');
   await expect(book(page, PRIMARY)).toBeVisible();
+  await expect(badge).toBeHidden();
   await checkbox.uncheck();
   await setting.evaluate(el => el.click());
   await expect(visibilityTab.locator(drawerToggle)).toHaveCount(1);
   await expect(checkbox).toHaveCount(1);
+  await closeSheet(page);
 
   const menu = folder.getByRole('button', { name: 'Folder menu', exact: true });
   await menu.click();
@@ -118,7 +156,9 @@ test('native pickers keep assignments and direct jumps available when primary bo
   await expect(option(page, editor)).toHaveCount(0);
   await expect(option(page, global)).toHaveCount(0);
   await checkAssignments(page);
+  await openSheet(page, 'tools');
   await page.locator(drawerToggle).check();
+  await closeSheet(page);
   await expect(page.locator(hostToggle)).toBeChecked();
   await expect(book(page, PRIMARY)).toBeVisible();
   await expect(option(page, editor)).toHaveCount(1);

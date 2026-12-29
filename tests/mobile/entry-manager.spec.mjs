@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { MAIN_BOOK, LONG_FOLDER, book, seedFixtures, openDrawer, readBook, assertRuntimeErrors } from './helpers.mjs';
+import { closeSheet, openSheet, sheet, MAIN_BOOK, LONG_FOLDER, book, seedFixtures, openDrawer, readBook, assertRuntimeErrors } from './helpers.mjs';
 
 const manager = page => page.locator('.stwid--editor > .stwid--entry-manager');
 const rows = page => manager(page).locator('.stwid--order-table tbody > tr');
 const folder = page => page.locator('.stwid--folder').filter({ has: page.locator('.stwid--folder-header', { hasText: LONG_FOLDER }) }).first();
-const tab = (page, id) => manager(page).locator(`[role="tab"][data-tab-id="${id}"]`);
+const tab = (page, id) => manager(page).locator(`button[data-tab-id="${id}"]`);
 
 async function openBookManager(page) {
   if (!await book(page).isVisible()) await folder(page).getByLabel('Collapse or expand this folder', { exact: true }).tap();
@@ -39,13 +39,14 @@ test('Entry Manager display controls filter rows, toggle columns, and retain bot
   const displayTab = tab(page, 'display');
   const bulkTab = tab(page, 'bulk-editor');
   await expect.soft(displayTab).toHaveAccessibleName('Display');
-  await expect.soft(bulkTab).toHaveAccessibleName('Bulk Editor');
-  await expect(displayTab).toHaveAttribute('aria-selected', 'true');
+  await expect.soft(bulkTab).toHaveAccessibleName('Bulk Edit');
+  await expect(displayTab).toHaveAttribute('aria-expanded', 'false');
   await bulkTab.tap();
-  await expect(bulkTab).toHaveAttribute('aria-selected', 'true');
+  await expect(bulkTab).toHaveAttribute('aria-expanded', 'true');
   await expect(manager(page).locator('[data-field="select"]')).toBeVisible();
+  await closeSheet(page);
   await displayTab.tap();
-  await expect(displayTab).toHaveAttribute('aria-selected', 'true');
+  await expect(displayTab).toHaveAttribute('aria-expanded', 'true');
 
   let menu = await columnMenu(page);
   await menu.getByText('SELECT ALL', { exact: true }).tap();
@@ -57,6 +58,7 @@ test('Entry Manager display controls filter rows, toggle columns, and retain bot
   await expect(manager(page).locator('th[data-col="strategy"]')).toBeVisible();
   await manager(page).locator('.stwid--column-visibility').getByLabel('Choose which columns are visible', { exact: true }).tap();
 
+  await closeSheet(page);
   const strategyFilter = manager(page).getByLabel('Filter by Strategy', { exact: true });
   await strategyFilter.tap();
   const strategyMenu = manager(page).locator('th[data-col="strategy"] .stwid--multiselect-dropdown__menu');
@@ -73,17 +75,17 @@ test('Entry Manager display controls filter rows, toggle columns, and retain bot
   const scrolling = await manager(page).evaluate(root => {
     const table = root.querySelector('.stwid--order-table-wrap');
     table.scrollLeft = 450;
-    root.scrollTop = 450;
+    table.scrollTop = 450;
     return {
       root: { clientWidth: root.clientWidth, scrollWidth: root.scrollWidth, clientHeight: root.clientHeight, scrollHeight: root.scrollHeight, scrollTop: root.scrollTop, touchAction: getComputedStyle(root).touchAction },
-      table: { clientWidth: table.clientWidth, scrollWidth: table.scrollWidth, scrollLeft: table.scrollLeft, touchAction: getComputedStyle(table).touchAction },
+      table: { clientWidth: table.clientWidth, scrollWidth: table.scrollWidth, scrollLeft: table.scrollLeft, scrollTop: table.scrollTop, touchAction: getComputedStyle(table).touchAction },
       document: { clientWidth: document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth },
     };
   });
   await testInfo.attach('entry-manager-scroll-metrics', { body: JSON.stringify(scrolling, null, 2), contentType: 'application/json' });
   expect(scrolling.table.scrollWidth).toBeGreaterThan(scrolling.table.clientWidth);
   expect(scrolling.table.scrollLeft).toBeGreaterThan(0);
-  expect(scrolling.root.scrollTop).toBeGreaterThan(0);
+  expect(scrolling.table.scrollTop).toBeGreaterThan(0);
   expect(scrolling.document.scrollWidth).toBeLessThanOrEqual(page.mobileQaDocumentWidth + 1);
   if (browserName === 'chromium') {
     const table = manager(page).locator('.stwid--order-table-wrap');
@@ -131,8 +133,11 @@ test('Entry Manager bulk changes target selected rows and reorder buttons persis
   await manager(page).getByLabel('Select/deselect all entries to be edited by Apply Order', { exact: true }).tap();
   await expect(manager(page).locator('[data-field="select"]')).toContainText('Selected 0 out of 32 entries');
   const firstRow = rows(page).filter({ has: page.locator('[data-col="entry"] .stwid--comment', { hasText: 'Entry 00 — Main' }) });
-  await firstRow.getByLabel('Include/exclude this row from Apply Order', { exact: true }).tap();
+  await closeSheet(page);
+  await firstRow.getByLabel('Select entry for bulk editing', { exact: true }).tap();
   await expect(firstRow).toHaveAttribute('aria-selected', 'true');
+  await expect(manager(page).locator('.stwid--manager-count')).toContainText('1 of 32');
+  await openSheet(page, 'bulk-editor');
   await expect(manager(page).locator('[data-field="select"]')).toContainText('Selected 1 out of 32 entries');
 
   const probability = manager(page).locator('[data-field="probability"]');
@@ -143,9 +148,11 @@ test('Entry Manager bulk changes target selected rows and reorder buttons persis
   expect(saved.entries['1'].probability).not.toBe(37);
   expect(saved.metadata.mobileQaMarker).toBe('preserve-me');
 
+  await closeSheet(page);
   // The non-drag controls remain usable with touch or keyboard input.
   const before = await rows(page).evaluateAll(nodes => nodes.map(node => node.dataset.uid));
-  const down = rows(page).first().getByRole('button', { name: /^Move down\./ });
+  await rows(page).first().getByRole('button', { name: 'Move', exact: true }).tap();
+  const down = sheet(page, 'move').getByRole('button', { name: 'Move down', exact: true });
   await down.tap();
   const reorderConfirmation = page.locator('dialog[open]').filter({ hasText: 'Save this row order?' });
   await expect(reorderConfirmation).toContainText('not in ascending Custom order');
@@ -153,7 +160,8 @@ test('Entry Manager bulk changes target selected rows and reorder buttons persis
   await expect.poll(async () => rows(page).first().getAttribute('data-uid')).toBe(before[1]);
   await expect.poll(async () => (await readBook(page)).entries[before[0]].extensions.display_index).toBe(1);
   const moved = rows(page).filter({ has: page.locator('[data-col="entry"] .stwid--comment', { hasText: `Entry ${before[0].padStart(2, '0')} — Main` }) });
-  const up = moved.getByRole('button', { name: /^Move up\./ });
+  await moved.getByRole('button', { name: 'Move', exact: true }).press('Enter');
+  const up = sheet(page, 'move').getByRole('button', { name: 'Move up', exact: true });
   await up.focus();
   await expect(up).toBeFocused();
   await up.press('Enter');
@@ -173,6 +181,7 @@ test('folder Entry Manager limits scope to its books and exposes usable tab and 
   expect(books).toEqual([MAIN_BOOK, 'Mobile QA — Book 01'].sort());
   await tab(page, 'bulk-editor').tap();
   await expect(manager(page).locator('[data-field="select"]')).toContainText('Selected 34 out of 34 entries');
+  await closeSheet(page);
   await tab(page, 'display').tap();
   const columns = manager(page).locator('.stwid--column-visibility').getByLabel('Choose which columns are visible', { exact: true });
   await columns.focus();

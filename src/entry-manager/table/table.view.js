@@ -43,7 +43,7 @@ export function installTableView({ model, tbody, order, mount, columns, hydratio
     return record.row;
   };
   const createWindow = () => createRowWindow({
-    container: tbody, root: () => model.root, estimate: 70, columns,
+    container: tbody, root: () => model.root, estimate: 70, mobileEstimate: 93, columns,
     mount: getRow, unmount: release,
     pinned: (record, row) => record === model.dragSource ||
       Boolean(row.querySelector('.stwid--character-filter-menu.stwid--state-active')),

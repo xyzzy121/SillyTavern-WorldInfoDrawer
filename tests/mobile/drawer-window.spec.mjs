@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seedFixtures, openDrawer, reloadHost, book, readBook, assertRuntimeErrors } from './helpers.mjs';
+import { openSheet, closeSheet, seedFixtures, openDrawer, reloadHost, book, readBook, assertRuntimeErrors } from './helpers.mjs';
 
 const NAME = 'Mobile QA — Book 12';
 const COUNT = 1000;
@@ -7,17 +7,21 @@ const drawer = page => page.locator('.stwid--list');
 const rows = page => book(page, NAME).locator('.stwid--entry[data-uid]');
 const row = (page, uid) => book(page, NAME).locator(`.stwid--entry[data-uid="${uid}"]`);
 const title = page => book(page, NAME).locator('.stwid--head > .stwid--title');
-const tab = (page, id) => drawer(page).locator(`[role=tab][data-tab-id="${id}"]`);
 
 async function startSelection(page) {
   await row(page, 0).locator('.stwid--selector').click();
   const help = page.locator('#toast-container .toast').filter({ has: page.locator('.stwid--help-toast') });
-  await help.click();
+  await expect(page.locator('.stwid--selection-bar')).toBeVisible();
   await expect(help).toHaveCount(0);
 }
 
 async function scrollToEdge(page, edge) {
   const list = book(page, NAME).locator('.stwid--entry-list');
+  // Focused checkboxes are pinned. Move focus off the selected row so we
+  // exercise eviction and restoration, including in pointer-enabled browsers.
+  await list.evaluate(list => {
+    if (list.contains(document.activeElement)) document.activeElement.blur();
+  });
   // Search clearing can restore preceding headers and push this book entirely
   // outside the viewport. Wait for its reserved space before scrolling back.
   await expect.poll(() => list.evaluate(node => node.offsetHeight)).toBeGreaterThan(1000);
@@ -51,6 +55,31 @@ test.beforeEach(async ({ page }) => {
   await scrollToEdge(page, 'top');
 });
 test.afterEach(async ({ page }, info) => { await assertRuntimeErrors(page, info); });
+
+test('Expand All after clearing search paints the first screen before any scrolling', async ({ page }) => {
+  const list = drawer(page).locator('.stwid--books');
+  const tools = await openSheet(page, 'tools');
+  await tools.getByRole('button', { name: 'Collapse All Books', exact: true }).tap();
+  await expect(rows(page)).toHaveCount(0);
+  const query = drawer(page).getByRole('searchbox', { name: 'Search books' });
+  await query.fill('Book 12');
+  await expect(book(page, 'Mobile QA — Book 03')).toBeHidden();
+  await drawer(page).getByRole('button', { name: 'Clear search' }).tap();
+  await expect(book(page, 'Mobile QA — Book 03')).toBeVisible();
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await openSheet(page, 'tools');
+  await tools.getByRole('button', { name: 'Expand All Books', exact: true }).tap();
+  await expect(tools).toHaveCount(0);
+  await expect.poll(() => list.locator('.stwid--windowed').count()).toBeGreaterThan(10);
+  await expect.poll(() => list.evaluate(root => {
+    const viewport = root.getBoundingClientRect();
+    return [...root.querySelectorAll('.stwid--entry[data-uid]')].some(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.bottom > viewport.top && rect.top < viewport.bottom;
+    });
+  })).toBe(true);
+  expect(await list.locator('.stwid--entry[data-uid]').count()).toBeLessThan(150);
+});
 
 test('scrollbar jumps between expanded books paint the destination even before intersection delivery', async ({ page }) => {
   // Reuse the disposable books. Together the ten lists cross the threshold,
@@ -113,20 +142,22 @@ test('selected UIDs survive eviction, collapse, temporary Full rendering and a r
   await title(page).click();
   await scrollToEdge(page, 'top');
   await expect(row(page, 1)).toHaveClass(/stwid--state-selected/);
-  await tab(page, 'lorebooks').click();
+  await openSheet(page, 'tools');
   const all = drawer(page).getByRole('checkbox', { name: 'Show all rows', exact: true });
   await all.check();
+  await closeSheet(page);
   await expect(book(page, NAME).locator('.stwid--entry.stwid--state-selected')).toHaveCount(COUNT);
   await page.evaluate(() => document.querySelector('#WI-SP-button .drawer-toggle').click());
   await expect(drawer(page)).toBeHidden();
   await openDrawer(page);
+  await openSheet(page, 'tools');
   await expect(all).not.toBeChecked();
+  await closeSheet(page);
   await scrollToEdge(page, 'bottom');
   await expect(row(page, COUNT - 1)).toHaveClass(/stwid--state-selected/);
 });
 
 test('range across search matches includes filtered entries and reports only query-hidden targets', async ({ page }) => {
-  await tab(page, 'search').click();
   await drawer(page).locator('.stwid--search-entries input').check();
   const search = drawer(page).getByRole('searchbox', { name: 'Search books', exact: true });
   await search.fill('book-boundary');
@@ -159,7 +190,6 @@ test('unmounted edits and membership changes become searchable and remounted con
     data.entries[1001] = { ...structuredClone(data.entries[500]), uid: 1001, comment: 'New entry' };
     await wi.saveWorldInfo(name, data, true);
   }, NAME);
-  await tab(page, 'search').click();
   await drawer(page).locator('.stwid--search-entries input').check();
   const search = drawer(page).getByRole('searchbox', { name: 'Search books', exact: true });
   await search.fill('offscreen-content');
@@ -173,4 +203,33 @@ test('unmounted edits and membership changes become searchable and remounted con
   await expect(row(page, 500)).toHaveCount(0);
   await search.fill('offscreen-content');
   await expect(row(page, 500).locator('.stwid--enabled')).toHaveAttribute('aria-checked', 'false');
+});
+
+test('touch Range includes offscreen matches and preserves earlier selections across filters', async ({ page }) => {
+  const bar = page.locator('.stwid--selection-bar');
+  const range = bar.getByRole('button', { name: 'Range' });
+  const search = drawer(page).getByRole('searchbox', { name: 'Search books' });
+  await row(page, 1).locator('.stwid--selector').tap();
+  await row(page, 0).locator('.stwid--comment').tap();
+  await drawer(page).locator('.stwid--search-entries').tap();
+  await search.fill('book-boundary');
+  await expect(rows(page)).toHaveCount(2);
+  await expect(bar).toContainText('2 selected · 1 hidden');
+  await range.tap();
+  await expect(range).toHaveAttribute('aria-pressed', 'true');
+  await row(page, COUNT - 1).locator('.stwid--comment').tap();
+  await expect(range).toHaveAttribute('aria-pressed', 'false');
+  await expect(bar).toContainText('3 selected · 1 hidden');
+  await drawer(page).getByRole('button', { name: 'Clear search' }).tap();
+  await scrollToEdge(page, 'top');
+  await expect(row(page, 1)).toHaveClass(/stwid--state-selected/);
+  await expect(row(page, 2)).not.toHaveClass(/stwid--state-selected/);
+  await range.tap();
+  await row(page, 1).tap();
+  await expect(bar).toContainText('1000 selected');
+  await scrollToEdge(page, 'bottom');
+  await expect(row(page, 998)).toHaveClass(/stwid--state-selected/);
+  await bar.getByRole('button', { name: 'Done' }).tap();
+  await expect(bar).toBeHidden();
+  await expect(row(page, 998).locator('.stwid--selector')).toHaveAttribute('aria-checked', 'false');
 });

@@ -196,6 +196,9 @@ const ensureEntryVisible = async (name, uid, isCurrent = () => true) => {
 const openEntry = async (name, uid) => {
   const book = state.cache[name];
   if (uid == null || !book?.entries?.[uid] || state.isDirtyCheck?.()) return false;
+  // External navigation can arrive while a modal owns the list controls.
+  // Restore them before hiding the list or scrolling to the requested row.
+  state.closeMobileSheet?.();
   const reusable = state.editorPanel.canReuseEditor(name, uid);
   cancelPendingReveal();
   const navigation = beginEntryNavigation();
@@ -727,6 +730,7 @@ const isBookDomFilteredOut = (bookRoot) =>
 
 const updateFolderActiveToggles = () => {
   foldersViewSlice?.updateFolderActiveToggles({ isBookDomFilteredOut });
+  state.dom.mobileSelection?.update();
   if (!refreshWorkerPromise) void updateEntryDemand().catch(reportRowRenderError);
 };
 
@@ -748,6 +752,7 @@ const teardownListPanel = () => {
   closeContextMenu();
   if (listPanelState.folderMenuActions) closeAddLorebooksDialog(listPanelState.folderMenuActions);
   booksViewSlice?.cleanup?.();
+  state.dom?.mobileSelection?.cleanup();
   if (state.dom?.books) {
     if (booksRootDragOverHandler) {
       state.dom.books.removeEventListener('dragover', booksRootDragOverHandler);
@@ -870,6 +875,8 @@ const getListPanelApi = () => ({
   getBookVisibilityScope,
   isPrimaryBookHidden: state.isPrimaryBookHidden,
   getSelectionState: selectionDnDSlice.getSelectionState,
+  getWorldNames: state.getWorldNames,
+  moveOrCopySelectedEntriesToBook: selectionDnDSlice.moveOrCopySelectedEntriesToBook,
   hasExpandedBooks,
   hasExpandedFolders,
   openFolderImportDialog: () => bookMenuSlice?.openFolderImportDialog(),

@@ -237,6 +237,8 @@ const wireAmsDrawerSection = (entryEditorDom, attempts = 0) => {
   amsDrawer.dataset.stwidAmsWired = AMS_WIRED_DATASET_VALUE;
 
   amsDrawer.classList.add('stwid--ams');
+  const matching = entryEditorDom.querySelector('[data-section="matching"] .stwid--section-body');
+  if (matching && !matching.contains(amsDrawer)) matching.append(amsDrawer);
   amsDrawer.classList.remove(AMS_OPEN_CLASS);
   amsDrawer.classList.remove('openDrawer');
   if (document.body.classList.contains('stwid--ams-disabled')) {
@@ -300,6 +302,7 @@ const renderEntryEditorDom = ({
   dom.drawer.body?.classList?.add(MOBILE_PANEL_OPEN_CLASS);
   if (header) dom.editor.append(header);
   dom.editor.append(entryEditorDom);
+  dom.editor.scrollTop = 0;
 };
 
 const fetchEntryHeaderElement = async (renderTemplateAsync, isTokenCurrent) => {
@@ -341,6 +344,7 @@ const createDirtyTracker = ({ dom }) => {
   const dirtyControls = new Set();
 
   const resetControlSnapshots = () => {
+    if (dom.draftWarning) dom.draftWarning.hidden = true;
     cleanEntrySnapshot = JSON.stringify(editorEntry);
     cleanControlSnapshots.clear();
     for (const control of mountedEditor?.querySelectorAll(EDITOR_CONTROL_SELECTOR) ?? []) {

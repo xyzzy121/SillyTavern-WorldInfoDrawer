@@ -45,6 +45,10 @@ export class RowHeights {
 // All expanded books share a scrollport. Only nearby lists subscribe to
 // scrolling, so an expanded library doesn't need a layout read per book.
 const roots = new WeakMap();
+// Read the current breakpoint once per scrollport, including a direct jump
+// before the resize event. Reading innerWidth after expanding hundreds of
+// headers can force the mobile browser to lay out all of them synchronously.
+const compactLayout = () => globalThis.matchMedia?.('(max-width: 1000px)').matches ?? false;
 function observeRoot(root, container, update, resize, visible, paint) {
   let group = roots.get(root);
   if (!group) {
@@ -112,19 +116,22 @@ function observeRoot(root, container, update, resize, visible, paint) {
     const intersection = new IntersectionObserver(entries => {
       for (const entry of entries) setVisible(entry.target, entry.isIntersecting);
     }, { root, rootMargin: '100% 0px' });
+    const invalidate = () => {
+      group.compact = compactLayout();
+      for (const list of lists.values()) list.resize();
+    };
     let width;
     const observer = new ResizeObserver(() => {
       const changed = width !== undefined && width !== root.clientWidth;
       width = root.clientWidth;
-      if (changed) for (const list of lists.values()) list.resize();
+      if (changed) invalidate();
       else scroll();
     });
-    const invalidate = () => { for (const list of lists.values()) list.resize(); };
     document.fonts?.addEventListener('loadingdone', invalidate);
     window.addEventListener('resize', invalidate);
     observer.observe(root);
     root.addEventListener('scroll', scroll, { passive: true });
-    group = { lists, active, intersection, observer, invalidate, scroll, enqueue, setVisible,
+    group = { lists, active, intersection, observer, invalidate, scroll, enqueue, setVisible, compact: compactLayout(),
       remove: target => queued.delete(target), stop: () => cancelAnimationFrame(frame) };
     roots.set(root, group);
   }
@@ -149,8 +156,11 @@ function observeRoot(root, container, update, resize, visible, paint) {
 }
 
 export function createRowWindow({
-  container, root, estimate, columns, mount, unmount = () => {}, pinned = () => false, onRender,
+  container, root, estimate: desktopEstimate, mobileEstimate = desktopEstimate,
+  columns, mount, unmount = () => {}, pinned = () => false, onRender,
 }) {
+  // Wait until connect() registers the shared scrollport before measuring.
+  let estimate = desktopEstimate;
   const table = container.tagName === 'TBODY';
   const rows = new Map();
   const identities = new WeakMap();
@@ -336,6 +346,11 @@ export function createRowWindow({
     let anchor = anchored ? heights.at(top) : -1;
     const oldOffset = anchor < 0 ? 0 : heights.offset(anchor);
     const oldKeys = keys;
+    if (resetSizes || previousRoot !== scrollport) {
+      const currentEstimate = roots.get(scrollport)?.compact ? mobileEstimate : desktopEstimate;
+      if (currentEstimate !== estimate && keys.length) resetSizes = true;
+      estimate = currentEstimate;
+    }
     if (resetSizes) {
       measured.clear();
       pending.clear();
@@ -367,8 +382,14 @@ export function createRowWindow({
       }
     }
     if (nextKeys || resetSizes) heights = new RowHeights(keys, measured, estimate);
-    resetSizes = false;
     let delta = anchor < 0 ? 0 : heights.offset(anchor) - oldOffset;
+    // At the bottom, the browser already clamps scrollTop as shorter rows
+    // paint. Subtracting those measurements twice pushes the last row away.
+    if (delta < 0 && !resetSizes && !nextKeys && active && viewport &&
+        rows.has(keys.at(-1)) && scrollport.scrollTop + viewport >= scrollport.scrollHeight - 1) {
+      delta = 0;
+    }
+    resetSizes = false;
     if (requested != null && positions.has(requested.key)) {
       const index = positions.get(requested.key);
       const inset = requested.align === 'start' ? 0 : (viewport - heights.values[index]) / 2;

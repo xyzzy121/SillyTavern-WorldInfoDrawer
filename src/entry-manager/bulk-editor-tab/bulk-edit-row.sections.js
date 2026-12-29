@@ -201,6 +201,7 @@ export function buildBulkSelectSection({
     const selection = dom.order.selection;
     if (selection?.tbody === dom.order.tbody) {
       const { visible, visibleSelected } = selection.counter.snapshot();
+      dom.order.mobile?.setCount(visibleSelected, visible);
       selectionCountEl.textContent = `Selected ${visibleSelected} out of ${visible} entries`;
       return;
     }
@@ -210,6 +211,7 @@ export function buildBulkSelectSection({
     );
     const total = visible.length;
     const selected = visible.filter((tableRow) => isEntryManagerRowSelected(tableRow)).length;
+    dom.order.mobile?.setCount(selected, total);
     selectionCountEl.textContent = `Selected ${selected} out of ${total} entries`;
   };
   dom.order.refreshSelectionCount = refreshSelectionCount;

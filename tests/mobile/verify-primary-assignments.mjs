@@ -1,7 +1,7 @@
 // Only the disposable compatibility profile. No provider requests or generation.
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
-import { loadHost, reloadHost, openDrawer, book } from './helpers.mjs';
+import { closeSheet, loadHost, openSheet, reloadHost, openDrawer, book } from './helpers.mjs';
 
 const host = new URL(process.env.ST_BASE_URL);
 assert.ok(host.protocol === 'http:' && host.hostname === '127.0.0.1' && Number(host.port) >= 8001,
@@ -52,7 +52,7 @@ async function selectTarget(avatar) {
 
 async function checkHidden() {
   await openDrawer(page);
-  await page.locator('.stwid--icon-tab__button[data-tab-id="visibility"]').click();
+  await openSheet(page, 'tools');
   await expect(page.locator('#stwid-show-primary-lorebooks')).toBeVisible();
   await expect(page.locator('#stwid-show-primary-lorebooks')).not.toBeChecked();
   await expect(page.locator('#hide-primary-lorebooks-show')).not.toBeChecked();
@@ -61,6 +61,7 @@ async function checkHidden() {
     await expect(book(page, name)).toBeHidden();
     await expect(page.locator('#hide-primary-lorebooks-editor option').filter({ hasText: name })).toHaveCount(0);
   }
+  await closeSheet(page);
   await page.locator('.stwid--drawer-close').click();
   await expect(page.locator('.stwid--body[data-extension-src]')).toBeHidden();
 }

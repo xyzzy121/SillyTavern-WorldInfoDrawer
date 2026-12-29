@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seedFixtures, openDrawer, book, readBook, reloadHost, assertRuntimeErrors } from './helpers.mjs';
+import { openSheet, closeSheet, tableScroller, sheet, seedFixtures, openDrawer, book, readBook, reloadHost, assertRuntimeErrors } from './helpers.mjs';
 
 const NAME = 'Performance QA — manager window';
 const COUNT = 1000;
@@ -60,13 +60,14 @@ test('long drag, edge jump and overlapping UID renumber use all 1000 logical row
   expect(order.filter(entry => entry.uid !== 0).map(entry => entry.uid)).toEqual(Array.from({ length: COUNT - 1 }, (_, i) => i + 1));
   expect(order.map(entry => entry.extensions.display_index)).toEqual(Array.from({ length: COUNT }, (_, i) => i));
 
-  await view.evaluate(root => { root.scrollTop = 0; });
+  await tableScroller(page).evaluate(root => { root.scrollTop = 0; });
   const second = row(page, 1);
-  await second.getByRole('button', { name: /^Move down\./ }).dblclick();
+  await second.getByRole('button', { name: 'Move', exact: true }).tap();
+  await sheet(page, 'move').getByRole('button', { name: 'Move to last' }).tap();
   await expect.poll(() => storedIndex(1)).toBe(COUNT - 1);
   await expect(second).toBeInViewport();
   await expect(second).toHaveAttribute('aria-rowindex', String(COUNT + 1));
-  await view.getByRole('tab', { name: 'Bulk Editor' }).click();
+  await openSheet(page, 'bulk-editor');
   const renumber = view.locator('[data-field="uid"]');
   await renumber.locator('input[type="number"]').fill('1');
   await renumber.getByLabel(/^Renumber selected entries/).click();
@@ -75,6 +76,7 @@ test('long drag, edge jump and overlapping UID renumber use all 1000 logical row
   expect(Object.keys(saved)).toHaveLength(COUNT);
   expect(saved[0]).toBeUndefined();
   expect(saved[1].comment).toBe('Record 0002');
+  await closeSheet(page);
   await page.keyboard.press('Control+Shift+f');
   await view.getByRole('searchbox', { name: 'Find in matching entries' }).fill('uid:1000');
   await expect(row(page, COUNT).locator('.stwid--comment-link')).toHaveText('Record 0001');
@@ -100,14 +102,14 @@ test('measuring a taller row above the viewport preserves the visible entry and 
     const position = {
       left: root.querySelector('.stwid--order-table-wrap').scrollLeft,
       top: target.getBoundingClientRect().top,
-      scroll: root.scrollTop,
+      scroll: root.querySelector('.stwid--order-table-wrap').scrollTop,
     };
     // A theme or wrapped content can change a measured height after hydration.
     above.style.height = (above.getBoundingClientRect().height + 125) + 'px';
     return position;
   });
   expect(before.left).toBeGreaterThan(0);
-  await expect.poll(() => view.evaluate(root => root.scrollTop)).toBeGreaterThan(before.scroll + 115);
+  await expect.poll(() => wrap.evaluate(root => root.scrollTop)).toBeGreaterThan(before.scroll + 115);
   const after = await target.evaluate(tr => tr.getBoundingClientRect().top);
   expect(Math.abs(after - before.top)).toBeLessThan(3);
   expect(await wrap.evaluate(element => element.scrollLeft)).toBe(before.left);

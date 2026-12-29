@@ -228,6 +228,9 @@ const createSelectionAndPreviewHelpers = ({ dom }) => {
     const ariaSelected = selected ? 'true' : 'false';
     if (row.getAttribute('aria-selected') !== ariaSelected) row.setAttribute('aria-selected', ariaSelected);
     const icon = row.querySelector('.stwid--order-select .stwid--icon');
+    if (icon?.parentElement?.getAttribute('aria-checked') !== ariaSelected) {
+      icon?.parentElement?.setAttribute('aria-checked', ariaSelected);
+    }
     if (icon) {
       if (icon.classList.contains(ICON_UNCHECKED_CLASS) === selected) icon.classList.toggle(ICON_UNCHECKED_CLASS, !selected);
       if (icon.classList.contains(ICON_CHECKED_CLASS) !== selected) icon.classList.toggle(ICON_CHECKED_CLASS, selected);

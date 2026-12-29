@@ -70,7 +70,12 @@ export const buildDrawerEditorContainer = ({ dom, wiHandlerApi }) => {
   const backIcon = document.createElement('i');
   backIcon.classList.add('fa-solid', 'fa-arrow-left');
   mobileBackBtn.append(backIcon, document.createTextNode(' Back to Books'));
-  editorPanel.append(mobileBackBtn);
+  const warning = document.createElement('div');
+  warning.className = 'stwid--draft-warning';
+  warning.setAttribute('role', 'alert');
+  warning.hidden = true;
+  dom.draftWarning = warning;
+  editorPanel.append(mobileBackBtn, warning);
 
   const editor = document.createElement('div');
   dom.editor = editor;

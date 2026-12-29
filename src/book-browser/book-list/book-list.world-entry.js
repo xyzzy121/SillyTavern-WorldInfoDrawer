@@ -23,7 +23,11 @@ function createRowShell() {
   const entry = div('stwid--entry');
   entry.setAttribute('role', 'listitem');
   const selector = div('stwid--selector');
-  selector.title = 'Click to select entry';
+  selector.title = 'Select entry';
+  selector.setAttribute('role', 'checkbox');
+  selector.setAttribute('aria-checked', 'false');
+  selector.setAttribute('aria-label', 'Select entry');
+  selector.tabIndex = 0;
   selector.append(div('stwid--icon fa-solid fa-square'));
   const body = div('stwid--body');
   body.append(div('stwid--comment'), div('stwid--key'));
@@ -42,7 +46,12 @@ function createRowShell() {
     strategySelect.setAttribute('aria-label', 'Entry strategy');
     status.append(strategySelect);
   }
-  entry.append(selector, body, status, div('stwid--actions'));
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'stwid--entry-more stwid--touch-button fa-solid fa-ellipsis-vertical';
+  more.setAttribute('aria-label', 'More entry actions');
+  more.setAttribute('aria-haspopup', 'dialog');
+  entry.append(selector, body, status, more);
   if (isEnabled && strategySelect) rowTemplate = entry.cloneNode(true);
   return { entry, isEnabled, strategySelect };
 }
@@ -88,7 +97,7 @@ const selectedUids = () => {
   return selectionSets.get(list);
 };
 
-export function selectEntryRange(startUid, endUid, world) {
+export function selectEntryRange(startUid, endUid, world, matches = null) {
   const { order, positions } = world.rowRender;
   const start = positions?.get(String(startUid));
   const end = positions?.get(String(endUid));
@@ -96,7 +105,7 @@ export function selectEntryRange(startUid, endUid, world) {
   const selected = selectedUids();
   for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
     const uid = order[i];
-    if (selected.has(uid)) continue;
+    if (selected.has(uid) || (matches && !matches(uid))) continue;
     const row = world.dom.entry[uid]?.root;
     if (row) context.selectAdd(row);
     context.selectList.push(uid);
@@ -123,31 +132,46 @@ function applyEnabledIcon(toggle, disabled) {
 
 function wireEntrySelector(entry, name) {
   const selectorButton = entry.children[0];
+  selectorButton.addEventListener('keydown', evt => {
+    if (evt.key !== 'Enter' && evt.key !== ' ') return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    if (!evt.repeat) selectorButton.click();
+  });
   selectorButton.addEventListener('click', (evt) => {
+    const selection = context.dom?.mobileSelection;
     const rowUid = entry.dataset.uid;
     evt.preventDefault();
-    if (!liveEntry(name, entry) || (context.selectFrom !== null && context.selectFrom !== name)) return;
     evt.stopPropagation();
-    if (context.selectLast != null && evt.shiftKey) {
-      selectEntryRange(context.selectLast, rowUid, context.cache[name]);
+    if (selection?.busy || !liveEntry(name, entry) ||
+        (context.selectFrom !== null && context.selectFrom !== name)) return;
+    const touchRange = selection?.consumeRange();
+    if (context.selectLast != null && (evt.shiftKey || touchRange)) {
+      selectEntryRange(context.selectLast, rowUid, context.cache[name],
+        touchRange ? uid => selection.matches(name, uid) : null);
       context.selectLast = rowUid;
+      selection?.update();
       return;
     }
 
     if (context.selectFrom === null) {
       context.selectFrom = name;
       context.selectList = [];
-      context.selectToast = toastr.info($(buildSelectionHelpToast()), 'WorldInfo Drawer', {
-        timeOut: 0,
-        extendedTimeOut: 0,
-        escapeHtml: false,
-      });
+      if (!selection?.mobile) {
+        context.selectToast = toastr.info($(buildSelectionHelpToast()), 'WorldInfo Drawer', {
+          timeOut: 0,
+          extendedTimeOut: 0,
+          escapeHtml: false,
+        });
+      }
     }
 
     if (selectedUids().delete(rowUid)) {
       context.selectRemove(entry);
       context.selectList.splice(context.selectList.indexOf(rowUid), 1);
-      if (context.selectLast === rowUid) context.selectLast = null;
+      if (context.selectLast === rowUid && !selection?.mobile) context.selectLast = null;
+      if (selection?.mobile) context.selectLast = rowUid;
+      selection?.update();
       if (context.selectList.length === 0) {
         context.selectEnd();
       }
@@ -158,6 +182,7 @@ function wireEntrySelector(entry, name) {
     selectedUids().add(rowUid);
     context.selectList.push(rowUid);
     context.selectLast = rowUid;
+    selection?.update();
   });
 }
 
@@ -288,10 +313,29 @@ function attachEntryInteractionHandlers({ entry, entryName }) {
     }
   };
   entry.stwidOpenEntry = open;
-  entry.addEventListener('click', () => { void open(); });
+  entry.addEventListener('click', evt => {
+    const selection = context.dom?.mobileSelection;
+    if (selection?.mobile) {
+      if (selection.busy) return;
+      const select = () => entry.children[0].click();
+      if (context.selectFrom != null) return select();
+      const trigger = entry.children[3];
+      if (trigger.contains(evt.target)) {
+        const data = liveEntry(entryName, entry);
+        if (!data) return;
+        selection.openEntryActions({
+          entry, trigger, select, edit: () => void open(),
+          strategy: context.cache[entryName].dom.entry[entry.dataset.uid].strategy,
+          title: data.comment || data.key?.join(', ') || 'Entry ' + entry.dataset.uid,
+        });
+        return;
+      }
+    }
+    void open();
+  });
 
   entry.addEventListener('pointerdown', (evt) => {
-    if (evt.button !== 0) return;
+    if (evt.button !== 0 || evt.pointerType === 'touch') return;
     if (context.selectFrom !== entryName) return;
     if (!context.selectList?.includes?.(entry.dataset.uid)) return;
     entry.setAttribute('draggable', 'true');

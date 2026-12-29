@@ -45,6 +45,17 @@ test('large range avoids repeated linear membership checks', () => {
   assert.equal(selectList.at(-1), '9999');
 });
 
+test('a touch range includes only matching UIDs in the current order, preserving earlier hidden selections', () => {
+  const rows = [6, 19, 42, 0, 3, 4, 11].map(uid => ({ dataset: { uid: String(uid) } }));
+  const selected = [];
+  const context = { selectList: ['19', '3'], selectAdd: row => selected.push(row.dataset.uid) };
+  setWorldEntryContext(context);
+  selectEntryRange('3', '6', logicalBook(rows, [rows[0], rows[1], rows[4]]),
+    uid => ['6', '0', '3', '4'].includes(uid));
+  assert.deepEqual(context.selectList, ['19', '3', '6', '0']);
+  assert.deepEqual(selected, ['6'], 'only newly selected, mounted matches should repaint');
+});
+
 test('a deleted range anchor leaves the selection untouched', () => {
   const row = { dataset: { uid: '1' } };
   const context = { selectList: [], selectAdd: () => assert.fail('must not select') };
@@ -53,22 +64,27 @@ test('a deleted range anchor leaves the selection untouched', () => {
   assert.deepEqual(context.selectList, []);
 });
 
+async function selectionModule(state, warnings, errors) {
+  const source = await readFile(new URL('../src/book-browser/book-list/book-list.selection-dnd.js', import.meta.url), 'utf8');
+  const realm = vm.createContext({
+    structuredClone, console: errors ? { error() {}, warn: assert.fail } : console,
+    SillyTavern: { getContext: () => ({}) },
+    toastr: { warning: text => warnings.push(text), error: errors ? text => errors.push(text) : assert.fail },
+  });
+  const dnd = new vm.SourceTextModule(source, { context: realm });
+  await dnd.link(() => new vm.SyntheticModule(['resetSelectionMemory', 'maybeYieldToEventLoop'], function () {
+    this.setExport('resetSelectionMemory', () => { state.selectList = null; });
+    this.setExport('maybeYieldToEventLoop', () => Promise.resolve());
+  }, { context: realm }));
+  await dnd.evaluate();
+  return dnd.namespace;
+}
+
 for (const copy of [false, true]) {
   test(`a ${copy ? 'copy' : 'partial move'} preserves the logical target list across offscreen changes`, async () => {
     const state = { selectFrom: 'A', selectList: ['0', '500', '999'], selectLast: '999' };
-    const source = await readFile(new URL('../src/book-browser/book-list/book-list.selection-dnd.js', import.meta.url), 'utf8');
     const warnings = [];
-    const realm = vm.createContext({
-      structuredClone, console,
-      SillyTavern: { getContext: () => ({}) },
-      toastr: { warning: text => warnings.push(text), error: assert.fail },
-    });
-    const dnd = new vm.SourceTextModule(source, { context: realm });
-    await dnd.link(() => new vm.SyntheticModule(['resetSelectionMemory', 'maybeYieldToEventLoop'], function () {
-      this.setExport('resetSelectionMemory', () => { state.selectList = null; });
-      this.setExport('maybeYieldToEventLoop', () => Promise.resolve());
-    }, { context: realm }));
-    await dnd.evaluate();
+    const dnd = await selectionModule(state, warnings);
     const books = {
       A: { entries: Object.fromEntries([0, 7, 500, 999].map(uid => [uid, { uid, comment: String(uid) }])) },
       B: { entries: {} },
@@ -88,7 +104,7 @@ for (const copy of [false, true]) {
       saveWorldInfo: async name => { saves.push(name); },
       updateWIChange() {},
     };
-    const slice = dnd.namespace.createSelectionDnDSlice({ runtime, listPanelState: state });
+    const slice = dnd.createSelectionDnDSlice({ runtime, listPanelState: state });
     const dropped = slice.onBookDropTargetDrop({ ctrlKey: copy, preventDefault() {} }, 'B');
     state.selectList.push('7');
     await dropped;
@@ -105,6 +121,61 @@ for (const copy of [false, true]) {
     }
   });
 }
+
+test('the picker refuses missing or hidden books even when visibility changes during a load', async () => {
+  const state = { selectFrom: 'A', selectList: ['0'] };
+  const errors = [];
+  const dnd = await selectionModule(state, [], errors);
+  let hidden = 'A';
+  const loads = [];
+  const runtime = {
+    isPrimaryBookHidden: name => name === hidden,
+    getWorldNames: () => ['A', 'B'],
+    loadWorldInfo: async name => {
+      loads.push(name);
+      if (name === 'B') hidden = 'B';
+      return { entries: { 0: { uid: 0 } } };
+    },
+    saveWorldInfo: assert.fail,
+    createWorldInfoEntry: assert.fail,
+  };
+  const { moveOrCopySelectedEntriesToBook: transfer } = dnd.createSelectionDnDSlice({ runtime, listPanelState: state });
+  await transfer('B', true);
+  hidden = 'B';
+  await transfer('B', false);
+  hidden = null;
+  await transfer('removed', false);
+  assert.deepEqual(loads, []);
+  await transfer('B', false);
+  assert.deepEqual(loads, ['A', 'B']);
+  assert.equal(errors.length, 4);
+  for (const error of errors) assert.match(error, /no longer available/);
+  assert.deepEqual(state.selectList, ['0']);
+});
+
+test('a move rolls back a saved destination when the source becomes ineligible before its save', async () => {
+  const state = { selectFrom: 'A', selectList: ['0'] };
+  const errors = [];
+  const dnd = await selectionModule(state, [], errors);
+  const books = { A: { entries: { 0: { uid: 0, comment: 'keep' } } }, B: { entries: {} } };
+  const original = structuredClone(books);
+  const saves = [];
+  const runtime = {
+    isPrimaryBookHidden: name => name === 'A' && saves.length > 0,
+    loadWorldInfo: async name => books[name],
+    createWorldInfoEntry: (_, book) => book.entries[1] = { uid: 1 },
+    deleteWorldInfoEntry: (book, uid) => delete book.entries[uid],
+    saveWorldInfo: async (name, data) => saves.push([name, Object.keys(data.entries)]),
+    updateWIChange() {},
+  };
+  const slice = dnd.createSelectionDnDSlice({ runtime, listPanelState: state });
+  await slice.moveOrCopySelectedEntriesToBook('B', false);
+  assert.deepEqual(saves, [['B', ['1']], ['B', []]]);
+  assert.deepEqual(books, original);
+  assert.deepEqual(state.selectList, ['0']);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /no longer available/);
+});
 
 test('rendered row selection and dragging follow a committed UID remap', async () => {
   class Element {

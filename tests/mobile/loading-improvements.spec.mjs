@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { LONG_FOLDER, book, seedFixtures, openDrawer, readBook, assertRuntimeErrors } from './helpers.mjs';
+import { openSheet, closeSheet, tableScroller, LONG_FOLDER, book, seedFixtures, openDrawer, readBook, assertRuntimeErrors } from './helpers.mjs';
 
 test.beforeEach(async ({ page }) => {
   await seedFixtures(page);
@@ -27,15 +27,16 @@ test('hidden manager columns reveal current values in order on visible and offsc
   const rowColumns = () => rows.evaluateAll(list => list.map(row => Array.from(row.cells, cell => cell.dataset.col)));
   expect(await rowColumns()).toEqual(Array(32).fill(initial));
 
-  await manager.getByRole('tab', { name: 'Bulk Editor', exact: true }).click();
+  await openSheet(page, 'bulk-editor');
   const sticky = manager.locator('[data-field="sticky"]');
   await sticky.locator('input[type="number"]').fill('17');
   await sticky.getByLabel('Apply this sticky value to all selected entries', { exact: true }).click();
   await expect.poll(async () => Object.values((await readBook(page)).entries).every(entry => entry.sticky === 17)).toBe(true);
   await expect(rows.locator('td[data-col="sticky"]')).toHaveCount(0);
 
-  await manager.getByRole('tab', { name: 'Display', exact: true }).click();
-  await manager.evaluate(node => { node.scrollTop = 0; });
+  await closeSheet(page);
+  await tableScroller(page).evaluate(node => { node.scrollTop = 0; });
+  await openSheet(page, 'display');
   const columns = manager.locator('.stwid--column-visibility');
   const trigger = columns.getByLabel('Choose which columns are visible', { exact: true });
   const stickyOption = columns.locator('label').filter({ hasText: /^Sticky$/ });
@@ -58,6 +59,7 @@ test('hidden manager columns reveal current values in order on visible and offsc
   await stickyOption.click();
   await expect(stickyHeader).toBeVisible();
   await trigger.click();
+  await closeSheet(page);
   expect(await rowColumns()).toEqual(Array(32).fill(revealed));
   await expect(rows.first().locator('input[name="sticky"]')).toHaveValue('17');
 

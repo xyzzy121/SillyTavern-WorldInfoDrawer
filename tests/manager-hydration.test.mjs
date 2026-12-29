@@ -116,7 +116,7 @@ async function hydrationHarness({ count = 100, yieldTask = () => Promise.resolve
         assert.equal(query, '(max-width: 1000px)');
         return { matches: mobile };
       },
-      ResizeObserver: class {
+      ResizeObserver: mobile === undefined ? undefined : class {
         constructor(callback) { Object.assign(this, { callback, targets: [], disconnected: false }); resizeObserver = this; }
         observe(target) { this.targets.push(target); }
         disconnect() { this.disconnected = true; }
@@ -139,7 +139,7 @@ async function hydrationHarness({ count = 100, yieldTask = () => Promise.resolve
     hydrated: () => hydrated, disposed: () => disposed, close: () => { current = false; } };
 }
 
-test('viewport hydration uses the actual mobile scroll root and one budget across an observer delivery', async () => {
+test('viewport hydration uses the detected enclosing scroll root without ResizeObserver and one budget across an observer delivery', async () => {
   const gate = deferred();
   const h = await hydrationHarness({ yieldTask: () => gate.promise });
   assert.equal(h.observer.options.root, h.manager);
@@ -222,6 +222,29 @@ test('a pending native drag grip survives pointer focus and observer delivery wi
   assert.equal(h.hydrated(), 0);
   timers.flush();
   assert.equal(h.hydrated(), 1, 'Automatic work can resume after the complete pointer event task');
+  h.controller.dispose();
+});
+
+test('a mobile pending grip stays draggable and the first tap on Move opens only the menu', async () => {
+  const h = await hydrationHarness({ count: 1, mobile: true });
+  const row = h.rows[0];
+  const cell = new Element('td');
+  cell.dataset.col = 'drag';
+  cell.closest = selector => selector === 'tr' ? row : cell;
+  cell.getBoundingClientRect = () => ({ top: 10, height: 88 });
+  row.append(cell);
+  const clicks = [];
+  row.stwidHydrateCell = () => ({
+    querySelector: selector => ({ tagName: 'BUTTON', focus() {}, click() { clicks.push(selector); } }),
+  });
+  const tap = clientY => {
+    h.tbody.listeners.get('pointerdown')({ type: 'pointerdown', target: cell });
+    h.tbody.listeners.get('click')({ type: 'click', target: cell, clientY, preventDefault() {}, stopPropagation() {} });
+  };
+  tap(32);
+  assert.deepEqual(clicks, []);
+  tap(76);
+  assert.deepEqual(clicks, ['.stwid--manager-move']);
   h.controller.dispose();
 });
 
@@ -363,12 +386,12 @@ test('initial scroll roots avoid layout and ResizeObserver corrects a themed lay
   for (const mobile of [false, true]) {
     const h = await hydrationHarness({ count: 2, mobile });
     const initial = h.observer;
-    const expected = mobile ? h.manager : h.wrapper;
-    const corrected = mobile ? h.wrapper : h.manager;
+    const expected = h.wrapper;
+    const corrected = h.manager;
     assert.equal(initial.options.root, expected);
     assert.equal(h.styleReads(), 0, 'Opening must not read computed styles to find the scroll root');
     assert.deepEqual(h.resizeObserver.targets, [h.wrapper, h.manager]);
-    h.wrapper.clientHeight = mobile ? 400 : 10000;
+    h.wrapper.clientHeight = 10000;
     h.resizeObserver.callback();
     assert.equal(initial.disconnected, true);
     assert.equal(expected.listeners.has('scroll'), false);
@@ -451,7 +474,7 @@ async function rowHarness({ visibleColumns = {} } = {}) {
   const api = await loadModule('../src/entry-manager/table/table.body.cells.js', {
     '../entry-manager.utils.js': utils,
     '../../shared/constants.js': { ENTRY_MANAGER_RECURSION_OPTIONS },
-    './table.body.row-sorting.js': { createMoveButton: () => new Element('button') },
+    './table.body.row-sorting.js': { createMoveButton: () => new Element('button'), createMoveMenuButton: () => new Element('button') },
     '../../shared/original-data.js': { mirrorEntryFieldsToOriginalData() {} },
     '../../shared/entry-toggle-a11y.js': { syncEntryToggleChecked },
     './table.body.character-filter.js': { buildCharacterFilterCell() { assert.fail('Hidden character controls must not be built'); } },
@@ -489,7 +512,7 @@ test('pending drag cells expose a stable real Sortable grip without eagerly buil
   assert.equal(cell.textNode, textNode, 'Bulk updates preserve the active native drag target and its text');
   const hydrated = h.row.stwidHydrateCell('drag');
   assert.ok(hydrated.querySelector('.stwid--sortable-handle'));
-  assert.equal(hydrated.firstElementChild.children.filter((element) => element.tagName === 'BUTTON').length, 2);
+  assert.equal(hydrated.firstElementChild.children.filter((element) => element.tagName === 'BUTTON').length, 3);
 });
 
 test('logical rows and UID zero remain available while controls are deferred and hidden columns are absent', async () => {

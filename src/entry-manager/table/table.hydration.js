@@ -92,7 +92,13 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
     const row = cell.closest('tr');
     const col = cell.dataset.col;
     let moveDirection;
-    if (col === 'drag' && event.type === 'click') {
+    if (col === 'drag' && window.matchMedia?.('(max-width: 1000px)').matches) {
+      if (event.type === 'click') {
+        const bounds = cell.getBoundingClientRect();
+        if (event.clientY - bounds.top < bounds.height / 2) return;
+      }
+      moveDirection = 'menu';
+    } else if (col === 'drag' && event.type === 'click') {
       const bounds = cell.getBoundingClientRect();
       const relativeY = event.clientY - bounds.top;
       // The middle third is the native grip. Its click does not move the row,
@@ -101,7 +107,9 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
       moveDirection = relativeY > bounds.height * 2 / 3 ? 'down' : 'up';
     }
     const replacement = row.stwidHydrateCell?.(col);
-    const control = moveDirection === 'down' ? replacement?.querySelector('button:last-child') : replacement?.querySelector(CONTROL);
+    const selector = moveDirection === 'menu' ? '.stwid--manager-move'
+      : moveDirection === 'down' ? 'button:last-child' : CONTROL;
+    const control = replacement?.querySelector(selector);
     if (!control) return;
     control.focus?.({ preventScroll: true });
     if (event.type === 'click') {
@@ -161,8 +169,7 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
     onRootChange?.(root);
   };
 
-  // The default stylesheet makes the wrapper scroll on desktop and the
-  // manager scroll on mobile. Don't force layout on the just-inserted table
+  // The wrapper scrolls on both layouts. Avoid forcing a synchronous layout
   // to discover this. Validate after layout for themes with other scroll roots.
   const checkRoot = () => {
     if (current()) connectObserver(findVerticalScrollRoot(startElement));
@@ -172,8 +179,8 @@ export function createTableHydration({ tbody, isRenderCurrent, onDispose = () =>
     start(root) {
       startElement = root;
       const manager = root.closest?.('.stwid--entry-manager');
-      if (manager && window.matchMedia && window.ResizeObserver) {
-        connectObserver(window.matchMedia('(max-width: 1000px)').matches ? manager : root);
+      if (manager && window.ResizeObserver) {
+        connectObserver(root);
         resizeObserver = new window.ResizeObserver(checkRoot);
         resizeObserver.observe(root);
         resizeObserver.observe(manager);

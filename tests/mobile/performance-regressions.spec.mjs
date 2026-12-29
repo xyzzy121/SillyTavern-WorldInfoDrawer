@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seedFixtures, openDrawer, book, readBook, reloadHost, assertRuntimeErrors } from './helpers.mjs';
+import { openSheet, closeSheet, tableScroller, seedFixtures, openDrawer, book, readBook, reloadHost, assertRuntimeErrors } from './helpers.mjs';
 
 // These fixtures belong to the isolated mobile profile. No live lorebooks or
 // model providers are used. Run this file separately from the small-screen matrix.
@@ -89,7 +89,6 @@ test.afterEach(async ({ page }, info) => { await assertRuntimeErrors(page, info)
 test('collapsed books search cached data, accept updates, and navigate to UID zero', async ({ page }) => {
   const entryRows = book(page, NAME).locator('.stwid--entry[data-uid]');
   await expect(entryRows).toHaveCount(0);
-  await page.locator('.stwid--icon-tab__button[data-tab-id="search"]').click();
   await page.locator('.stwid--search-entries input').check();
   await page.getByRole('searchbox', { name: 'Search books', exact: true }).fill('deferred-key-999');
   await expect(book(page, NAME)).toBeVisible();
@@ -153,7 +152,9 @@ test('mobile Back returns to the last direct jump with independent Drawer and Ma
   await setMode('manager', 'auto');
   for (const mode of ['auto', 'full']) {
     await setMode('drawer', mode);
+    const tools = await openSheet(page, 'tools');
     expect(await jump(page, 0)).toBe(true);
+    await expect(tools).toHaveCount(0);
     await expect(comment).toHaveValue('Deferred 0000');
     expect(await jump(page, 999)).toBe(true);
     await expect(comment).toHaveValue('Deferred 0999');
@@ -210,7 +211,7 @@ test('manager controls scale with viewport while bulk actions include untouched 
   const initialControls = await controls.count();
   expect(initialControls).toBeLessThan(COUNT);
   await expect(manager(page).locator('tbody [data-col="characterFilter"] input')).toHaveCount(0);
-  await manager(page).locator('[role="tab"][data-tab-id="bulk-editor"]').click();
+  await openSheet(page, 'bulk-editor');
   const probability = manager(page).locator('[data-field="probability"]');
   await probability.locator('input[type="number"]').fill('37');
   await probability.getByLabel('Apply this probability to all selected entries', { exact: true }).click();
@@ -223,17 +224,20 @@ test('manager controls scale with viewport while bulk actions include untouched 
   const positionLabel = await position.locator('option[value="1"]').textContent();
   await position.getByLabel('Apply selected position to all selected entries', { exact: true }).click();
   await expect.poll(async () => (await readBook(page, NAME)).entries[COUNT - 1].position).toBe(1);
-  await manager(page).evaluate(root => { root.scrollTop = root.scrollHeight; });
+  await closeSheet(page);
+  await tableScroller(page).evaluate(root => { root.scrollTop = root.scrollHeight; });
   const last = manager(page).locator('tbody > tr[data-uid="999"]');
   await expect(last.locator('select[name="position"]')).toHaveValue('1');
   await expect(last.locator('select[name="position"] option:checked')).toHaveText(positionLabel);
   expect(await rows(page).count()).toBeLessThan(80);
-  await manager(page).evaluate(root => { root.scrollTop = 0; });
+  await tableScroller(page).evaluate(root => { root.scrollTop = 0; });
+  await openSheet(page, 'bulk-editor');
   await probability.locator('input[type="number"]').fill('43');
   await probability.getByLabel('Apply this probability to all selected entries', { exact: true }).click();
   await expect.poll(async () => (await readBook(page, NAME)).entries[COUNT - 1].probability).toBe(43);
   const afterScroll = await readBook(page, NAME);
   expect(Object.values(afterScroll.entries).every(entry => entry.probability === 43)).toBe(true);
+  await closeSheet(page);
   await info.attach('deferred-control-counts', { body: JSON.stringify({ entries: COUNT, initialControls, afterScrollControls: await controls.count() }), contentType: 'application/json' });
   await page.locator('.stwid--mobile-back-btn').click();
   await expect(manager(page)).toHaveCount(0);
@@ -266,9 +270,8 @@ test('manager Find traverses logical matches, preserves selection and resets tem
   const first = view.locator('tr[data-uid="0"]');
   await first.locator('.stwid--order-select').click();
   await expect(first).toHaveAttribute('aria-selected', 'false');
-  // Both arrows are unnamed buttons in the same cell. Escape must remount
-  // the original entry and restore the second button after a distant jump.
-  const down = first.getByRole('button', { name: /^Move down\./ });
+  // Escape must remount the original row and restore its Move button.
+  const down = first.getByRole('button', { name: 'Move', exact: true });
   await down.focus();
   await expect(down).toBeFocused();
   await page.keyboard.press('Control+Shift+f');
@@ -293,13 +296,17 @@ test('manager Find traverses logical matches, preserves selection and resets tem
   await expect(field).toBeHidden();
   await expect(down).toBeFocused();
   await expect(down).toBeInViewport();
+  await openSheet(page, 'display');
   const override = view.getByLabel('Show all rows');
   await override.check();
   await expect(rows(page)).toHaveCount(COUNT);
   await expect(first).toHaveAttribute('aria-selected', 'false');
+  await closeSheet(page);
   await page.locator('.stwid--mobile-back-btn').click();
   await openManager(page);
+  await openSheet(page, 'display');
   await expect(override).not.toBeChecked();
+  await closeSheet(page);
 });
 
 test('manager holds a focused draft across fast scrolling, then releases distant controls', async ({ page }) => {
@@ -310,7 +317,7 @@ test('manager holds a focused draft across fast scrolling, then releases distant
   const order = row.locator('input[name="order"]');
   await order.fill('1122');
   for (const n of [0.25, 0.5, 0.75, 1]) {
-    await view.evaluate((root, n) => { root.scrollTop = n * root.scrollHeight; }, n);
+    await tableScroller(page).evaluate((root, n) => { root.scrollTop = n * root.scrollHeight; }, n);
     await page.waitForTimeout(300);
     await expect(order).toBeFocused();
     await expect(order).toHaveValue('1122');
@@ -329,7 +336,7 @@ test('manager holds a focused draft across fast scrolling, then releases distant
 test('manager first interaction hydrates controls without losing a click or keyboard edit', async ({ page }) => {
   await openManager(page);
   await expect.poll(() => page.evaluate(() => window.stwidSuppressedObserver)).toBe(true);
-  await manager(page).evaluate(root => { root.scrollTop = root.scrollHeight; });
+  await tableScroller(page).evaluate(root => { root.scrollTop = root.scrollHeight; });
   const last = rows(page).filter({ has: page.locator('[data-col="entry"] .stwid--comment', { hasText: 'Deferred 0999' }) });
   await expect(last.locator('[data-col="order"]')).toHaveAttribute('data-stwid-pending', '');
   await last.locator('[data-col="order"]').focus();
@@ -346,7 +353,16 @@ test('manager first interaction hydrates controls without losing a click or keyb
   await expect(grip).toHaveClass(/stwid--sortable-handle/);
   const tail = () => rows(page).evaluateAll(nodes => nodes.map(node => node.dataset.uid).filter(uid => Number(uid) >= 995));
   const beforeDrag = await tail();
-  await grip.click();
+  await tableScroller(page).evaluate(root => { root.scrollLeft = 0; });
+  const pendingMove = last.locator('[data-col="drag"]');
+  await expect(pendingMove).toHaveAttribute('data-stwid-pending', '');
+  await pendingMove.tap({ position: { x: 22, y: 67 } });
+  const moveSheet = page.locator('dialog[data-sheet="move"]');
+  await expect(moveSheet.getByRole('button', { name: 'Move to last' })).toBeDisabled();
+  await expect(moveSheet.getByRole('button', { name: 'Move to first' })).toBeEnabled();
+  await closeSheet(page);
+  expect(await tail()).toEqual(beforeDrag);
+  await grip.click({ position: { x: 20, y: 20 } });
   // The grip is a drag target. A click must not replay a deferred up/down button.
   await page.waitForTimeout(300);
   expect(await tail()).toEqual(beforeDrag);
@@ -354,7 +370,7 @@ test('manager first interaction hydrates controls without losing a click or keyb
   await neighbor.locator('[data-col="drag"]').scrollIntoViewIfNeeded();
   const gripBox = await grip.boundingBox();
   const neighborBox = await neighbor.boundingBox();
-  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
+  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 4);
   await page.mouse.down();
   // SillyTavern intentionally requires a 750ms press on mobile before sorting.
   await page.waitForTimeout(800);

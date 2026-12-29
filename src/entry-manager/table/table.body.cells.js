@@ -1,6 +1,6 @@
 import { setTooltip, formatCharacterFilter } from '../entry-manager.utils.js';
 import { ENTRY_MANAGER_RECURSION_OPTIONS } from '../../shared/constants.js';
-import { createMoveButton } from './table.body.row-sorting.js';
+import { createMoveButton, createMoveMenuButton } from './table.body.row-sorting.js';
 import { mirrorEntryFieldsToOriginalData } from '../../shared/original-data.js';
 import { buildCharacterFilterCell } from './table.body.character-filter.js';
 import { syncEntryToggleChecked } from '../../shared/entry-toggle-a11y.js';
@@ -280,6 +280,15 @@ export function buildEntryManagerCell(col, {
       const selectButton = document.createElement('div');
       selectButton.classList.add('stwid--order-select', 'fa-solid', 'fa-fw');
       setTooltip(selectButton, 'Include/exclude this row from Apply Order');
+      selectButton.setAttribute('role', 'checkbox');
+      selectButton.setAttribute('aria-label', 'Select entry for bulk editing');
+      selectButton.tabIndex = 0;
+      selectButton.addEventListener('keydown', event => {
+        if (![' ', 'Enter'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) selectButton.click();
+      });
       const selectIcon = document.createElement('i');
       selectIcon.classList.add('fa-solid', 'fa-fw', 'stwid--icon');
       selectButton.append(selectIcon);
@@ -316,7 +325,10 @@ export function buildEntryManagerCell(col, {
         getVisibleEntryManagerRows,
         updateCustomOrderFromDom,
       });
-      controls.append(upButton, createEntryMoveHandle(), downButton);
+      const menuButton = createMoveMenuButton({
+        row: tr, dom, getVisibleEntryManagerRows, updateCustomOrderFromDom,
+      });
+      controls.append(upButton, createEntryMoveHandle(), menuButton, downButton);
       handle.append(controls);
       return handle;
     }

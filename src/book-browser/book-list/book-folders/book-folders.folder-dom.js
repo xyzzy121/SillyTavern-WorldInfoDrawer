@@ -82,7 +82,7 @@ const bindFolderHeaderDropHandlers = ({
   });
 };
 
-const appendFolderMenuItems = ({ folderName, menuActions, menu, closeFolderMenu }) => {
+const appendFolderMenuItems = ({ folderName, menuActions, menu, closeFolderMenu, addBook }) => {
   menu.append(
     createFolderMenuItem({
       itemClass: 'stwid--add-lorebooks',
@@ -94,6 +94,12 @@ const appendFolderMenuItems = ({ folderName, menuActions, menu, closeFolderMenu 
       },
     }),
   );
+  menu.append(createFolderMenuItem({
+    itemClass: 'stwid--menu-new',
+    iconClass: 'fa-plus',
+    label: 'New Book in Folder',
+    onSelect: addBook,
+  }));
   menu.append(
     createFolderMenuItem({
       itemClass: 'stwid--rename',
@@ -182,7 +188,11 @@ const createFolderActionsDom = ({ folderName, header, menuActions }) => {
           activeToggle.disabled = false;
         }
       });
-      actions.append(activeToggle);
+      const activation = document.createElement('label');
+      activation.className = 'stwid--activation-target';
+      activation.addEventListener('click', event => event.stopPropagation());
+      activation.append(activeToggle);
+      actions.append(activation);
     }
     const addButton = document.createElement('div');
     {
@@ -223,9 +233,12 @@ const createFolderActionsDom = ({ folderName, header, menuActions }) => {
           event.stopPropagation();
           openContextMenu({
             trigger: menuTrigger,
+            title: folderName,
             label: `Folder menu: ${folderName}`,
             event,
-            build: (menu, closeFolderMenu) => appendFolderMenuItems({ folderName, menuActions, menu, closeFolderMenu }),
+            build: (menu, closeFolderMenu) => appendFolderMenuItems({
+              folderName, menuActions, menu, closeFolderMenu, addBook: () => addButton.click(),
+            }),
           });
         });
         actions.append(menuTrigger);

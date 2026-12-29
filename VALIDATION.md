@@ -1,5 +1,83 @@
 # WorldInfoDrawer validation
 
+## December 28, 2026 — mobile browsing, editing and Entry Manager
+
+The changes use the existing 1,000 CSS pixel breakpoint. Testing used
+disposable SillyTavern 1.20.1 profiles with synthetic books, no personal
+data and no model requests. The comparison build was `72470e4`. Hide
+Primary Lorebooks stayed at `e276599`.
+
+- Node 26.2.0 passed 252 Drawer tests and 6 companion tests. Run
+  `node --experimental-vm-modules --test tests/*.test.mjs` in each checkout.
+  New checks cover filtered range selection, transfer refusal and rollback,
+  tapping a deferred Move control and sharing one viewport measurement
+  across 500 virtual lists. A separate test interrupts a 500-book expansion
+  with a collapse and a new filter. The interrupted pass must leave the
+  newer scope intact.
+- The [Playwright 1.64.0 matrix](tests/mobile/README.md) ran 406 distinct
+  cases over seven viewports per engine. They cover portrait, landscape,
+  a shortened viewport and a tablet. Tests also cross the 1,000/1,001 pixel
+  breakpoint with an open menu or sheet. No cases were skipped or retried
+  automatically. WebKit passed 203/203 and Chromium passed 202/203 on the
+  full run. The editor assertions passed at 390 × 420, but the network check
+  caught `ERR_NO_BUFFER_SPACE` loading the host's `/css/solid.min.css`.
+  All 20 cases for that viewport passed in isolation with the same build,
+  profile, tests and network checks.
+- In two additional WebKit runs, opening UID 999 in a 1,000-entry book
+  immediately after resizing from 390 × 844 to 1440 × 1000 kept the last
+  row visible after layout settled. Each run finished with 38 mounted rows.
+- The separate assignment check selected hidden primary books using the
+  native primary character, additional character, chat and persona menus.
+  It checked saved data and reopened all four pickers after reloading.
+- [Before and after screenshots](tests/mobile/README.md) compare the same
+  synthetic book at 390 × 844. Additional visual checks covered 320 × 568,
+  390 × 420, 610 × 392, 844 × 390 and the 1440 × 1000 desktop layout.
+  [Paired timings](PERFORMANCE.md) cover the 4,000-entry fixtures.
+
+An earlier run exposed two sources of interference between tests. The
+setup page could start a delayed settings write during reload. Hiding
+tabs could also affect later tests using that profile. Setup now cancels
+the pending settings write on the disposable seed page and flushes
+fixture changes. The hidden-tabs test restores the controls, saves and
+verifies them after reload. Runtime and request errors still fail checks
+apart from the [documented host exceptions](tests/mobile/helpers.mjs)
+and deliberate save rejections.
+
+### Browsing and selection
+
+Tests check persistent search, clearing, tab visibility, temporary rendering
+overrides, focus return, dismissal, scroll retention, book and folder menus
+and creating an entry. Touch Range follows the filtered order, including
+entries outside the rendered window.
+Earlier hidden selections survive. The tests check hidden totals, cancel and
+confirm, same-book Copy, one-write Delete, cross-book Move, rollback and retry.
+A live primary visibility change removes unavailable destinations and clears
+a selection if its source becomes hidden.
+
+### Writing and saving
+
+Tests expand all four sections, inspect the native fields, change order,
+check the summary and open Additional Matching Sources.
+They exercise Focus, Back, a failed save, a dirty draft through drawer close
+and rotation, guarded direct navigation and recovery. Repeated Back taps
+show one inline warning.
+
+### Entry Manager
+
+Tests pan both axes, check the sticky heading and entry against actual hit
+targets and verify the first strategy picker fits at 320 pixels. They cover
+partial selection, bulk edits across offscreen rows, retaining unapplied
+fields when switching layouts, Find, touch Move, keyboard actions, first
+interactions with deferred cells and drag scrolling.
+
+### Scope and limits
+
+Browser emulation uses touch events and synthetic changes to the visual
+viewport. It does not cover real device keyboards, notches, OS gestures
+or device-specific screen readers. Failure tests reject a network request
+and exercise the errors surfaced by SillyTavern's save API. The extension
+continues to rely on the host to report failed writes.
+
 ## December 27, 2026 — large lists and direct entry navigation
 
 Tested the virtualization changes against the `c74a072` checkout with Hide

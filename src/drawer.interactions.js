@@ -34,7 +34,7 @@ export const getEventTargetElement = (evt) =>
 
 const shouldHandleDrawerKeydown = (evt) => {
   const centerEl = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
-  if (!centerEl?.closest?.('.stwid--body')) return false;
+  if (!centerEl?.closest?.('.stwid--body') || centerEl.closest('.stwid--sheet')) return false;
 
   const target = getEventTargetElement(evt);
   const isTextEditing = Boolean(
@@ -53,9 +53,19 @@ const deleteSelectedEntriesAndSave = async ({
   listPanelApi,
 }) => {
   try {
+    const unavailable = () => listPanelApi.isPrimaryBookHidden?.(selectFrom) ||
+      listPanelApi.getWorldNames?.().includes(selectFrom) === false;
+    if (unavailable()) return;
     const srcBook = await loadWorldInfo(selectFrom);
-    if (!srcBook) return;
+    if (!srcBook || unavailable()) return;
+    if (selectedUids.some(uid => !srcBook.entries[uid])) {
+      toastr.warning('The selected entries changed. Please select them again.');
+      return;
+    }
 
+    // SillyTavern caches the submitted object before its request settles.
+    // Keep the pre-delete payload so a rejected save can be retried safely.
+    const previous = structuredClone(srcBook);
     // deleteWorldInfoEntryRuntime resolves synchronously when silent:true, so the
     // per-iteration await does NOT hand control back to the browser. Yield a real
     // macrotask every batch so a large delete does not freeze the tab (PERF-W4-08).
@@ -63,13 +73,18 @@ const deleteSelectedEntriesAndSave = async ({
     for (let index = 0; index < selectedUids.length; index += 1) {
       const uid = selectedUids[index];
       const deleted = await deleteWorldInfoEntryRuntime(srcBook, uid, { silent: true });
-      if (deleted) {
-        deleteWIOriginalDataValue(srcBook, uid);
-      }
+      if (!deleted) throw new Error('A selected entry could not be deleted.');
+      deleteWIOriginalDataValue(srcBook, uid);
       await maybeYieldToEventLoop(index, BULK_DELETE_BATCH_SIZE);
     }
 
-    await saveWorldInfo(selectFrom, srcBook, true);
+    if (unavailable()) return;
+    try {
+      await saveWorldInfo(selectFrom, srcBook, true);
+    } catch (error) {
+      Object.assign(srcBook, previous);
+      throw error;
+    }
     wiHandlerApi.updateWIChange(selectFrom, srcBook);
     listPanelApi.selectEnd();
   } catch (error) {
@@ -79,6 +94,7 @@ const deleteSelectedEntriesAndSave = async ({
 };
 
 export const installDrawerKeyboardShortcuts = ({
+  mobileSelection,
   Popup,
   loadWorldInfo,
   saveWorldInfo,
@@ -87,55 +103,45 @@ export const installDrawerKeyboardShortcuts = ({
   selectionState,
   deleteWorldInfoEntryRuntime,
 }) => {
-  // Re-entrancy guard for the bulk-delete shortcut, private to this closure.
   let bulkDeleteInFlight = false;
 
-  const onDrawerKeydown = async (evt) => {
-    if (!shouldHandleDrawerKeydown(evt)) return;
-    if (selectionState.selectFrom === null || !selectionState.selectList?.length) return;
-
-    switch (evt.key) {
-      case 'Delete': {
-        evt.preventDefault();
-        evt.stopPropagation();
-        // The delete loop yields real macrotasks, so keydown events arrive while
-        // a run is still in flight; an overlapping second run would race its save
-        // and could resurrect entries the first run deleted. Consume and ignore.
-        if (bulkDeleteInFlight) return;
-
-        const selectFrom = selectionState.selectFrom;
-        const selectedUids = [...(selectionState.selectList ?? [])];
-        if (selectFrom === null || !selectedUids.length) return;
-
-        bulkDeleteInFlight = true;
-        try {
-          // A row outside the viewport is still visible to the applied filter.
-          const hidden = selectedUids.filter(uid => !listPanelApi.matchesEntry(selectFrom, uid)).length;
-          if (hidden) {
-            const noun = hidden === 1 ? 'entry is' : 'entries are';
-            const confirmed = await Popup.show.confirm(
-              `${hidden} selected ${noun} currently hidden by filters. Delete all ${selectedUids.length} selected entries?`,
-            );
-            if (!confirmed) return;
-          }
-
-          await deleteSelectedEntriesAndSave({
-            selectFrom,
-            selectedUids,
-            loadWorldInfo,
-            deleteWorldInfoEntryRuntime,
-            saveWorldInfo,
-            wiHandlerApi,
-            listPanelApi,
-          });
-        } finally {
-          // Spans the confirm branch too, so cancelling cannot leave the guard
-          // stuck and disable the shortcut.
-          bulkDeleteInFlight = false;
-        }
-        break;
+  // Both entry points hold the same lock across the confirmation, yielding
+  // mutation loop and final save. A second delete must never race that save.
+  const requestDelete = async () => {
+    if (bulkDeleteInFlight || mobileSelection?.busy) return;
+    const selectFrom = selectionState.selectFrom;
+    const selectedUids = [...(selectionState.selectList ?? [])];
+    if (selectFrom == null || !selectedUids.length || listPanelApi.isPrimaryBookHidden?.(selectFrom)) return;
+    bulkDeleteInFlight = true;
+    mobileSelection?.setBusy(true);
+    try {
+      const hidden = selectedUids.filter(uid => !listPanelApi.matchesEntry(selectFrom, uid)).length;
+      if (hidden || mobileSelection?.mobile) {
+        const noun = hidden === 1 ? 'entry is' : 'entries are';
+        const warning = hidden ? `${hidden} selected ${noun} currently hidden by filters. ` : '';
+        const question = selectedUids.length === 1
+          ? 'Delete the selected entry?' : `Delete all ${selectedUids.length} selected entries?`;
+        if (!await Popup.show.confirm(warning + question)) return;
       }
+      if (selectionState.selectFrom !== selectFrom || selectedUids.length !== selectionState.selectList?.length ||
+          selectedUids.some((uid, i) => selectionState.selectList[i] !== uid)) return;
+      await deleteSelectedEntriesAndSave({
+        selectFrom, selectedUids, loadWorldInfo, deleteWorldInfoEntryRuntime,
+        saveWorldInfo, wiHandlerApi, listPanelApi,
+      });
+    } finally {
+      bulkDeleteInFlight = false;
+      mobileSelection?.setBusy(false);
     }
+  };
+
+  mobileSelection?.setDeleteAction(requestDelete);
+  const onDrawerKeydown = async (evt) => {
+    if (evt.key !== 'Delete' || !shouldHandleDrawerKeydown(evt)) return;
+    if (selectionState.selectFrom === null || !selectionState.selectList?.length) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    await requestDelete();
   };
 
   document.addEventListener('keydown', onDrawerKeydown);
@@ -143,6 +149,7 @@ export const installDrawerKeyboardShortcuts = ({
 };
 
 export const installDrawerObservers = ({
+  closeSheets,
   drawerContent,
   cache,
   getCurrentEditor,
@@ -172,6 +179,7 @@ export const installDrawerObservers = ({
     const justOpened = drawerIsOpen && !drawerWasOpen;
     if (!drawerIsOpen && drawerWasOpen) {
       closeContextMenu();
+      closeSheets?.();
       getListPanelApi?.()?.resetDrawerRendering?.();
     }
     drawerWasOpen = drawerIsOpen;
@@ -206,6 +214,7 @@ export const installDrawerObservers = ({
     moDrawer,
     cleanup: () => {
       closeContextMenu();
+      closeSheets?.();
       moSel?.disconnect();
       moDrawer?.disconnect();
     },

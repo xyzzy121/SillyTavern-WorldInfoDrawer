@@ -43,6 +43,7 @@ export function connectPrimaryLorebooks(eventSource) {
   void eventSource.emit(API_REQUEST);
   return {
     get connected() { return Boolean(provider); },
+    get hiddenCount() { return hidden.size; },
     get showPrimary() { return showPrimary; },
     setShowPrimary: (value) => provider?.setShowPrimary(value),
     isHidden: (name) => hidden.has(name),

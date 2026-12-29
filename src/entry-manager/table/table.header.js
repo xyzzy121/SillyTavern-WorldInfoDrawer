@@ -244,7 +244,7 @@ function finalizeFilterMenu({
   // These options are built once, so nothing that changes the filter from
   // outside the menu — clearing its chip in the *Active filters* strip — would
   // otherwise reach their ticks. Re-read the state on every open.
-  wireMultiselectDropdown(menu, menuButton, menuWrap, { onBeforeOpen: syncOptionCheckboxes });
+  wireMultiselectDropdown(menu, menuButton, menuWrap, { onBeforeOpen: syncOptionCheckboxes, mobileHeader: true });
   menuWrap.append(menu);
 
   return { menuWrap, updateFilterIndicator };

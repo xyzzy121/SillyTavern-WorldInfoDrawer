@@ -5,6 +5,10 @@ import { createEntryWindows } from './book-list.entry-window.js';
 
 // The shared time budget can yield earlier than this row-count cap.
 const ENTRY_RENDER_BATCH_SIZE = 50;
+// Each window can change the layout of the whole library. Frequent paints
+// between small batches made 750 short books take over a second to expand.
+const WINDOW_BATCH_SIZE = 400;
+const WINDOW_BUDGET_MS = 200;
 const BOOK_COLLAPSE_TOOLTIP = 'Collapse/expand this book';
 const UNSAVED_ENTRY_RETRY_MESSAGE =
   'Entry was not saved. Keep this editor open and save again when ready.';
@@ -158,6 +162,7 @@ const createBooksViewSlice = ({
       else if (remaining.length !== listPanelState.selectList.length) {
         listPanelState.selectList = remaining;
         if (!entries[listPanelState.selectLast]) listPanelState.selectLast = null;
+        runtime.dom.mobileSelection?.update();
       }
     }
     return demand;
@@ -175,6 +180,9 @@ const createBooksViewSlice = ({
       if (options.priorityUid != null) {
         return Promise.resolve(Boolean(rows.window.reveal(String(options.priorityUid))));
       }
+      // Registration is synchronous. A large pass only needs to wait at
+      // batch boundaries, keeping the host's DOM observations together.
+      if (options.windowCheckpoint) return options.windowCheckpoint();
       return Promise.resolve(true);
     }
     if (rows.window) {
@@ -211,12 +219,16 @@ const createBooksViewSlice = ({
     const generation = ++demandGeneration;
     const demand = collectDemand();
     const useWindows = windows.useWindows(demand);
+    const options = useWindows && demand.length > WINDOW_BATCH_SIZE
+      ? { windowCheckpoint: createWorkBudget({ maxItems: WINDOW_BATCH_SIZE, budgetMs: WINDOW_BUDGET_MS }) }
+      : undefined;
     // Sequential work budgets prevent expanding many books from spawning many
     // simultaneous Full builders and starving input on mobile.
     for (const [name, world] of demand) {
       if (disposed || generation !== demandGeneration) return;
       if (runtime.cache[name] !== world || !needsRows(name, world)) continue;
-      await renderRows(name, world, useWindows);
+      const pending = renderRows(name, world, useWindows, options);
+      if (pending) await pending;
     }
   };
   const isFolderGroupingEnabled = () => Boolean(runtime?.Settings?.instance?.featureFolderGrouping);
@@ -391,7 +403,10 @@ const createBooksViewSlice = ({
         active.disabled = false;
       }
     });
-    actions.append(active);
+    const activation = document.createElement('label');
+    activation.className = 'stwid--activation-target';
+    activation.append(active);
+    actions.append(activation);
 
     const add = document.createElement('div');
     add.classList.add('stwid--action');
@@ -399,7 +414,7 @@ const createBooksViewSlice = ({
     add.classList.add('fa-solid', 'fa-fw', 'fa-plus');
     add.title = 'Create new entry in this book';
     add.setAttribute('aria-label', 'Create new entry in this book');
-    add.addEventListener('click', async () => {
+    const addEntry = async () => {
       const saveData = runtime.buildSavePayload(bookName);
       const newEntry = runtime.createWorldInfoEntry(bookName, saveData);
       let editorOpened = false;
@@ -437,10 +452,11 @@ const createBooksViewSlice = ({
         console.error('[STWID] add-entry: save failed, rolling back optimistic state.', err);
         await resolveFailedEntrySave(editorOpened, bookName, rollbackOptimisticEntry);
       }
-    });
+    };
+    add.addEventListener('click', addEntry);
     actions.append(add);
 
-    const menuTrigger = bookMenuSlice()?.buildBookMenuTrigger(bookName);
+    const menuTrigger = bookMenuSlice()?.buildBookMenuTrigger(bookName, addEntry);
     if (menuTrigger) {
       actions.append(menuTrigger);
     }

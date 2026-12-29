@@ -1,5 +1,120 @@
 # Performance and responsiveness validation
 
+## December 28, 2026 — mobile Drawer and Entry Manager
+
+The control was World Info Drawer `72470e4`, with virtualization enabled.
+Both builds used Hide Primary Lorebooks `e276599` and the same synthetic data
+on a disposable SillyTavern 1.20.1 loopback host. Chromium 156 ran at 1440 × 1000
+and in touch emulation at 390 × 844 with 2× CPU slowdown. The benchmark ran
+separately from the browser test suite. Each configuration had one warmup
+and five measured rounds per build, alternating which build ran first. Each
+trial started in a fresh browser context. A single book contained 4,000 entries.
+The other libraries also had 4,000 entries, with one in four books marked
+primary and hidden. This left 3,000 eligible entries.
+
+Times below are medians in milliseconds, control → mobile update. Startup runs
+from the extension entry point to completion of the first refresh. The read
+phase includes fetching and processing the books. The warm refresh reuses
+the host cache. Interactive measurements include two animation frames after
+the action completes. Search includes the debounce delay, with **Entries**
+enabled. The Tools, Bulk Edit and Display comparisons time opening the sheet
+against switching to the corresponding tab. They expose different amounts of UI.
+
+### Loading and search
+
+| Profile and books × entries | Startup | Read phase | Warm refresh | Search | Clear |
+|---|---:|---:|---:|---:|---:|
+| Desktop 1 × 4,000 | 121 → 152 | 87 → 98 | 88 → 66 | 183 → 183 | 167 → 167 |
+| Mobile 1 × 4,000 | 248 → 235 | 173 → 156 | 96 → 92 | 167 → 183 | 182 → 168 |
+| Desktop 500 × 8 | 1050 → 1069 | 922 → 947 | 182 → 152 | 175 → 181 | 181 → 167 |
+| Mobile 500 × 8 | 1706 → 1696 | 1403 → 1379 | 367 → 366 | 182 → 183 | 182 → 183 |
+| Desktop 1,000 × 4 | 1746 → 2034 | 1524 → 1692 | 296 → 335 | 183 → 200 | 216 → 183 |
+| Mobile 1,000 × 4 | 2836 → 2967 | 2305 → 2419 | 628 → 640 | 233 → 217 | 231 → 228 |
+
+### Opening and scrolling
+
+Expand opens every eligible book. Manager opening waits for editable controls.
+Each scroll measurement includes jumps to 25%, 50%, 75% and the end. Manager
+also waits for the order field at the destination. Return goes back to the top.
+
+| Profile and books × entries | Expand | Drawer scroll | Drawer return | Manager open | Manager scroll | Manager return |
+|---|---:|---:|---:|---:|---:|---:|
+| Desktop 1 × 4,000 | 80 → 80 | 167 → 167 | 66 → 67 | 119 → 116 | 310 → 311 | 183 → 183 |
+| Mobile 1 × 4,000 | 112 → 79 | 166 → 167 | 67 → 67 | 195 → 208 | 361 → 326 | 198 → 190 |
+| Desktop 500 × 8 | 279 → 247 | 267 → 266 | 68 → 82 | 193 → 234 | 351 → 354 | 199 → 199 |
+| Mobile 500 × 8 | 441 → 310 | 468 → 465 | 100 → 100 | 301 → 312 | 357 → 336 | 199 → 185 |
+| Desktop 1,000 × 4 | 505 → 554 | 467 → 465 | 118 → 117 | 259 → 299 | 476 → 455 | 250 → 215 |
+| Mobile 1,000 × 4 | 839 → 740 | 880 → 769 | 165 → 170 | 408 → 401 | 371 → 323 | 199 → 195 |
+
+The updated build made 15,010 initial book reads across 30 measured trials,
+one per book per trial. Subsequent operations added no book reads or writes.
+All 240 sampled stops contained a visible row. At those stops the
+Drawer mounted at most 53 rows and Manager at most 34, excluding spacers.
+
+### Touch controls and direct links
+
+| Profile and books × entries | Tools | Display | Bulk Edit | Focus order |
+|---|---:|---:|---:|---:|
+| Mobile 1 × 4,000 | 33 → 50 | 33 → 34 | 50 → 61 | 34 → 34 |
+| Mobile 500 × 8 | 36 → 63 | 46 → 49 | 94 → 111 | 33 → 33 |
+| Mobile 1,000 × 4 | 48 → 74 | 50 → 49 | 48 → 75 | 33 → 33 |
+
+| 4,000-entry book | Last UID | UID 0 | Hidden last UID | Hidden UID 0 |
+|---|---:|---:|---:|---:|
+| Desktop 1 × 4,000 | 118 → 115 | 96 → 82 | 50 → 66 | 51 → 50 |
+| Mobile 1 × 4,000 | 175 → 171 | 101 → 96 | 84 → 84 | 83 → 83 |
+
+Hidden jumps created zero Drawer rows. Visible jumps checked that the target
+row was mounted. Both paths verified the editor title.
+
+[Measurements by operation](tests/mobile/mobile-timings.csv) include ranges,
+input delays and the median duration of the longest overlapping browser task.
+The input probe sent an unused F18 key every 80 ms. Each trial's 95th percentile measures time from
+event timestamp to dispatch. Short operations may have few or no samples, so
+the CSV records how many trials had a sample and leaves missing values blank.
+Read, write and scroll sample counts are totals for the measured rounds.
+These are local comparative measurements. Mobile emulation does not measure
+physical touchscreen latency.
+
+### Responsiveness and tradeoffs
+
+The largest case has 750 visible books. Reading `innerWidth` after changing
+their headers took 101–104 ms on the emulated phone. Checking the CSS media
+query once per scroll area took 0–0.1 ms in a focused trace. The row height
+estimate follows that breakpoint. Resizing invalidates measured heights.
+
+For more than 400 expanded books using virtual rows, the Drawer registers
+groups of windows with a limit of 400 books or a 200 ms work budget. A
+collapse or filter change can supersede a paused pass. A direct jump still
+registers the expanded lists before locating its target.
+
+- Frequent yields after 60 ms or 200 books reduced the median input delay
+  from 484 to 211 ms, but raised the median expansion time from 671 to
+  1,083 ms. The browser had to lay out the changing library more often.
+- In a separate three-round comparison, larger groups reduced input delay
+  from 568 to 358 ms with expansion times of 750 and 745 ms. Both experiments
+  used the mobile layout as their control.
+- In the final 1,000-book comparison against `72470e4`, the median of the
+  95th percentile input delays during expansion fell from 488 to 393 ms on
+  mobile. On desktop it fell from 230 to 190 ms while expansion took 49 ms
+  longer. Expanding this many books can still delay an interaction for
+  several hundred milliseconds.
+
+Only desktop startup with 1,000 books slowed by more than both 10% and 50 ms.
+In the main run it took 1,746 → 2,034 ms, including
+1,524 → 1,692 ms reading books. A separate startup and refresh check with
+seven measured rounds per build gave 1,776 → 1,760 ms for startup,
+1,562 → 1,522 ms for reads and 287 → 285 ms for warm refresh. Individual
+startup times in the repeat ranged from 1,719 to 2,773 ms for the control
+and 1,672 to 1,839 ms for the update. The slowdown did not repeat. These
+samples are too variable to conclude that cold startup improved.
+
+The largest sheet opening cost in the main run was an extra 27 ms. A
+five-round 500-book repeat measured 36 → 62 ms for Tools. Building the
+sheet took about 1 ms. Most of the remaining time was spent opening the
+native modal and waiting for paint. The dialog keeps focus inside and
+prevents interaction with the list underneath.
+
 ## December 27, 2026 — virtualized rows and cached entry navigation
 
 The control is WorldInfo Drawer `c74a072`. Both versions used Hide Primary

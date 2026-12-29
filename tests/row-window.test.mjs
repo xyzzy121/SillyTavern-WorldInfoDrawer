@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
 import { RowHeights } from '../src/shared/row-window.js';
 import { Settings } from '../src/shared/settings.js';
 
@@ -31,6 +33,70 @@ test('height corrections remain consistent through a large mixed-height list', (
     sum += size;
   });
   assert.equal(heights.offset(sizes.length), sum);
+});
+
+test('500 expanded books share one viewport measurement across mount and rotation', async () => {
+  let width = 390;
+  let reads = 0;
+  let onResize;
+  class Observer {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  class Container extends EventTarget {
+    classList = { add() {}, remove() {} };
+    style = {};
+    setAttribute() {}
+    contains() { return false; }
+    remove() {}
+    insertBefore(node, before) {
+      node.parentNode = this;
+      node.nextSibling = before;
+    }
+  }
+  // Keep all books outside the intersection buffer. Only spacers should
+  // mount, and the number of viewport reads must not grow with the library.
+  const context = vm.createContext({
+    AbortController, ResizeObserver: Observer, IntersectionObserver: Observer,
+    get innerWidth() { assert.fail('Reading the layout width can stall Expand All'); },
+    matchMedia(query) {
+      assert.equal(query, '(max-width: 1000px)');
+      reads++;
+      return { matches: width <= 1000 };
+    },
+    window: {
+      addEventListener(name, listener) { if (name === 'resize') onResize = listener; },
+      removeEventListener() {},
+    },
+    document: { createElement: () => new Container() },
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {}, clearTimeout,
+  });
+  const source = await readFile(new URL('../src/shared/row-window.js', import.meta.url), 'utf8');
+  const module = new vm.SourceTextModule(source, { context });
+  await module.link(() => assert.fail('Unexpected dependency'));
+  await module.evaluate();
+  const root = new Container();
+  const windows = Array.from({ length: 500 }, (_, index) => {
+    let parent = index === 0 ? null : root;
+    const view = module.namespace.createRowWindow({
+      container: new Container(), root: () => parent, estimate: 41, mobileEstimate: 54, mount: assert.fail,
+    });
+    view.setKeys(['0', '1', '2', '3']);
+    if (!parent) {
+      parent = root;
+      view.refresh();
+    }
+    return view;
+  });
+  assert.ok(windows.every(view => view.height() === 216));
+  assert.equal(reads, 1, '500 windows should share one initial breakpoint check');
+  width = 1001;
+  onResize();
+  for (const view of windows) view.refresh();
+  assert.ok(windows.every(view => view.height() === 164));
+  assert.equal(reads, 2, 'only the scrollport should check the breakpoint again on resize');
+  for (const view of windows) view.dispose();
 });
 
 test('rendering preferences validate independently and survive serialization', t => {

@@ -7,6 +7,7 @@ const UNSELECTED_ENTRY_ICON_CLASS = 'fa-square';
 const DROP_TARGET_CLASS = 'stwid--state-target';
 
 const setEntrySelectionIcon = (entry, isSelected) => {
+  entry.children?.[0]?.setAttribute('aria-checked', String(isSelected));
   const icon = entry.querySelector(ENTRY_SELECTION_ICON_SELECTOR);
   if (!icon) return;
   icon.classList.toggle(UNSELECTED_ENTRY_ICON_CLASS, !isSelected);
@@ -16,6 +17,7 @@ const setEntrySelectionIcon = (entry, isSelected) => {
 const createSelectionStateHelpers = ({ listPanelState, runtime }) => {
   const selectEnd = () => {
     resetSelectionMemory((toast) => toastr.clear(toast));
+    runtime.dom.mobileSelection?.update();
     runtime.dom.books.classList.remove('stwid--state-dragging');
     [...runtime.dom.books.querySelectorAll('.stwid--entry.stwid--state-selected')].forEach(
       (selectedEntry) => {
@@ -55,6 +57,7 @@ const createSelectionStateHelpers = ({ listPanelState, runtime }) => {
     );
     listPanelState.selectLast = listPanelState.selectList.at(-1) ?? null;
     listPanelState.selectMode = listPanelState.selectList.length > 0;
+    runtime.dom.mobileSelection?.update();
   };
 
   return {
@@ -170,6 +173,14 @@ const transferSelectedEntries = async (
   return result;
 };
 
+const assertTransferAvailable = (runtime, source, target) => {
+  const names = runtime.getWorldNames?.();
+  if (runtime.isPrimaryBookHidden?.(source) || runtime.isPrimaryBookHidden?.(target) ||
+      (names && (!names.includes(source) || !names.includes(target)))) {
+    throw new Error('The source or destination lorebook is no longer available.');
+  }
+};
+
 const finalizeEntryTransfer = async (
   result,
   sourceBookName,
@@ -184,6 +195,9 @@ const finalizeEntryTransfer = async (
   selectEnd,
 ) => {
   const saveBook = async (bookName, bookData, saveTarget) => {
+    if (saveTarget !== 'destination rollback') {
+      assertTransferAvailable(runtime, sourceBookName, targetBookName);
+    }
     await runtime.saveWorldInfo(bookName, bookData, true);
     if (typeof runtime.updateWIChange === 'function') {
       runtime.updateWIChange(bookName, bookData);
@@ -257,10 +271,15 @@ const createEntryTransferHandlers = ({
     const transferWatch = watchEntryTransferBooks(targetBookName, sourceBookName, isCopy);
 
     try {
+      assertTransferAvailable(runtime, sourceBookName, targetBookName);
       const srcBook = await runtime.loadWorldInfo(sourceBookName);
       const dstBook = await runtime.loadWorldInfo(targetBookName);
+      assertTransferAvailable(runtime, sourceBookName, targetBookName);
       if (!srcBook?.entries || !dstBook?.entries) {
         throw new Error('Could not load source or destination lorebook.');
+      }
+      if (selectedUids.some(uid => !srcBook.entries[uid])) {
+        throw new Error('The selected entries changed. Please select them again.');
       }
       const previousSrcBook =
         !isCopy && sourceBookName !== targetBookName ? structuredClone(srcBook) : null;
@@ -349,7 +368,14 @@ const createBookDropHandlers = ({
     }
     if (listPanelState.selectFrom === null) return;
     evt.preventDefault();
-    await moveOrCopySelectedEntriesToBook(targetBookName, evt.ctrlKey);
+    const selection = runtime.dom.mobileSelection;
+    if (selection?.busy) return;
+    selection?.setBusy(true);
+    try {
+      await moveOrCopySelectedEntriesToBook(targetBookName, evt.ctrlKey);
+    } finally {
+      selection?.setBusy(false);
+    }
   };
 
   const onFolderDropTargetDragStateChange = (isOver) => {
@@ -454,6 +480,7 @@ const createSelectionDnDSlice = ({ listPanelState, runtime, handleDraggedBookMov
 
   return {
     getSelectionState,
+    moveOrCopySelectedEntriesToBook,
     onBookDropTargetDragLeave,
     onBookDropTargetDragOver,
     onBookDropTargetDrop,

@@ -541,6 +541,7 @@ export const wireMultiselectDropdownKeyboardNavigation = (
  *   outside the scrolled area (and a `listContainer` for the list) rather than
  *   let the box scroll away with the options.
  * @param {boolean} [options.inCell] opt-in in-cell (viewport-positioned) mode
+ * @param {boolean} [options.mobileHeader] keep sticky column filters inside narrow viewports
  * @param {string|null} [options.emptyStateText] message shown, in place of the
  *   list, when the caller supplied no options at all
  * @param {() => Iterable<Element>} [options.getExtraTabStops] non-option controls
@@ -558,12 +559,14 @@ export const wireMultiselectDropdown = (menu, menuButton, menuWrap, options = {}
     listContainer = menu,
     optionSelector = DEFAULT_OPTION_SELECTOR,
     search = null,
-    inCell = false,
+    inCell: fixed = false,
+    mobileHeader = false,
     emptyStateText = null,
     onBeforeOpen = null,
     getExtraTabStops = () => [],
   } = options;
 
+  let inCell = fixed;
   const searchConfig = search
     ? {
         placeholder: 'Search…',
@@ -773,6 +776,11 @@ export const wireMultiselectDropdown = (menu, menuButton, menuWrap, options = {}
   const openMenu = (moveFocusInside = false) => {
     if (menu.classList.contains(CSS_STATE_ACTIVE)) return;
     closeOpenMultiselectDropdownMenus(menu);
+    if (mobileHeader) {
+      inCell = Boolean(window.matchMedia?.('(max-width: 1000px)').matches);
+      menu.classList.toggle(CSS_MENU_IN_CELL, inCell);
+      if (!inCell) menu.style.left = menu.style.top = menu.style.maxHeight = '';
+    }
     onBeforeOpen?.();
     if (searchInput) searchInput.value = '';
     const isEmpty = refreshEmptyState();

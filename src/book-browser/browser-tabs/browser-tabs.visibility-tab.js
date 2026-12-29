@@ -326,6 +326,7 @@ const createApplyActiveFilter =
       }
     }
     renderVisibilityChips();
+    runtime.dom?.updateTools?.();
     onBookVisibilityScopeChange?.(visibleBookNames);
     if (updateFolders) updateFolderActiveToggles();
   };

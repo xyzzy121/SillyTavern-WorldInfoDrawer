@@ -12,7 +12,7 @@ export const closeContextMenu = (owner = null) => {
 
 /** Body-portalled popup shared by lorebooks and folders. Only an open popup
  * owns document/viewport listeners; closing releases all of them. */
-export const openContextMenu = ({ trigger, label, event, build }) => {
+export const openContextMenu = ({ trigger, label, title, event, build }) => {
   if (activeMenu?.trigger === trigger) return;
   closeContextMenu();
   closeOpenMultiselectDropdownMenus();
@@ -94,6 +94,12 @@ export const openContextMenu = ({ trigger, label, event, build }) => {
     }
   };
   const observer = new MutationObserver(() => { if (!trigger.isConnected) close(); });
+  if (title) {
+    const heading = document.createElement('strong');
+    heading.className = 'stwid--menu-title';
+    heading.textContent = title;
+    menu.append(heading);
+  }
   build(menu, close);
   // Return focus before invoking the action, so refused/export actions have a
   // useful fallback. Dialog/navigation handlers take focus afterward; their

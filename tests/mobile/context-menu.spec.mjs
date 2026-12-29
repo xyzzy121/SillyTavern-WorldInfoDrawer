@@ -52,17 +52,20 @@ test('keyboard menu activation, focus containment, Escape, and destination focus
   const button = trigger(page);
   await button.focus();
   await page.keyboard.press('Enter');
-  const rename = menu(page).getByRole('button', { name: 'Rename Book', exact: true });
-  await expect(rename).toBeFocused();
+  const add = menu(page).getByRole('button', { name: 'New Entry', exact: true });
+  await expect(menu(page).locator('.stwid--menu-title')).toHaveText(LONG_BOOK);
+  await expect(add).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(menu(page).locator('button').last()).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(rename).toBeFocused();
+  await expect(add).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);
   await expect(button).toBeFocused();
   await page.keyboard.press('Space');
   await expect(menu(page)).toHaveCount(1);
+  await page.keyboard.press('Tab');
+  await expect(menu(page).getByRole('button', { name: 'Rename Book', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   const dialog = page.locator('dialog[open]');
   await expect(dialog).toBeVisible();
@@ -78,6 +81,13 @@ test('folder menu keeps its folder state, opens Add Lorebooks, and shares cleanu
   await button.tap();
   await expect(root.locator('.stwid--folder-books')).toHaveAttribute('class', before);
   await assertBounds(page);
+  await expect(menu(page).locator('.stwid--menu-title')).toHaveText(LONG_FOLDER);
+  await menu(page).getByRole('button', { name: 'New Book in Folder' }).tap();
+  await expect(menu(page)).toHaveCount(0);
+  const prompt = page.locator('dialog[open]').filter({ hasText: 'Create a new World Info' });
+  await prompt.locator('.popup-button-cancel').tap();
+  await expect(prompt).toHaveCount(0);
+  await button.tap();
   await menu(page).getByRole('button', { name: 'Add Lorebooks…', exact: true }).tap();
   await expect(menu(page)).toHaveCount(0);
   await expect(page.locator('.stwid--add-lorebooks-dialog')).toBeVisible();
@@ -116,6 +126,19 @@ test('menu follows rotation, enlarged text, viewport edges and translated body',
   await page.screenshot({ path: info.outputPath('enlarged-menu.png') });
   await page.keyboard.press('Escape');
   await page.evaluate(() => { document.body.style.transform = ''; });
+  await page.setViewportSize({ width: 1001, height: 800 });
+  for (const button of [trigger(page), folder(page).getByRole('button', { name: 'Folder menu', exact: true })]) {
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(menu(page)).toBeVisible();
+    await expect(menu(page).locator('.stwid--menu-title')).toBeHidden();
+    await expect(menu(page).locator('.stwid--menu-new')).toBeHidden();
+    await expect(menu(page).getByRole('button').first()).toBeFocused();
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await expect(menu(page).locator('.stwid--menu-new')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1001, height: 800 });
+  }
 });
 
 test('refresh, drawer close, removed owner and repeated opens release the popup', async ({ page }) => {
