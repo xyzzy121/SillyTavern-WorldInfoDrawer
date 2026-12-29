@@ -73,6 +73,7 @@ const createDrawerRuntimeState = ({ saveWorldInfo, wiHandlerApi }) => {
       group: undefined,
       add: undefined,
       import: undefined,
+      select: undefined,
       collapseAll: undefined,
     },
     sortingRow: undefined,
@@ -106,6 +107,7 @@ const createDrawerRuntimeState = ({ saveWorldInfo, wiHandlerApi }) => {
   }
   const activationBlockParent = activationBlock?.parentElement;
   const entryStateSaveQueueByBook = new Map();
+  dom.hasPendingBookSave = () => entryStateSaveQueueByBook.size > 0;
   // Every write to one book chains after the previous one — whatever it is —
   // so two saves to the same book can never interleave.
   const enqueueBookSave = (
@@ -603,6 +605,7 @@ const buildDrawerApi = ({ dom, editorPanelApi, listPanelApi, selectionState }) =
       folderControlsGroupEl,
       addFolderButtonEl,
       dom.folderControls.import,
+      dom.folderControls.select,
       dom.folderControls.collapseAll,
     ].forEach((el) => setHiddenIfElement(el, !visible));
   },

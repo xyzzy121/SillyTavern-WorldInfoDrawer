@@ -4979,3 +4979,411 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
     display: none;
   }
 }
+
+/* Book selection is local to the list. The host activation switches and
+   entry selection keep their own state and never double as move controls. */
+#WorldInfo .stwid--list.stwid--picking-books .stwid--filter
+  :is([data-tab-id="settings"], [data-tab-id="sorting"], [data-tab-id="folders"],
+      [data-tab-id="lorebooks"], .stwid--show-all-rows),
+#WorldInfo .stwid--picking-books .stwid--head .stwid--actions,
+#WorldInfo .stwid--picking-books .stwid--books .stwid--entry-list,
+#WorldInfo .stwid--picking-books .stwid--folder-count,
+#WorldInfo .stwid--picking-books .stwid--folder-header .stwid--actions > :not(.stwid--folder-toggle) {
+  display: none;
+}
+
+#WorldInfo .stwid--picking-books .stwid--head {
+  cursor: pointer;
+  align-items: center;
+  user-select: none;
+  background: transparent;
+}
+
+#WorldInfo .stwid--picking-books .stwid--head:hover {
+  background: var(--stwid-state-hover-bg);
+}
+
+#WorldInfo .stwid--picking-books .stwid--head.stwid--book-checked {
+  background: var(--stwid-state-selected-bg-strong);
+  box-shadow: inset 3px 0 var(--SmartThemeQuoteColor);
+}
+
+#WorldInfo .stwid--book-check {
+  display: inline-grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  flex: none;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.stwid--book-check::before {
+  content: "";
+  display: grid;
+  place-items: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 1px solid currentColor;
+  border-radius: var(--stwid-radius-s);
+  font: bold 0.94rem/1 var(--mainFontFamily, sans-serif);
+  opacity: 0.7;
+}
+
+.stwid--book-check[aria-checked="true"]::before,
+.stwid--book-check[aria-checked="mixed"]::before {
+  content: "✓";
+  background: var(--SmartThemeQuoteColor);
+  color: var(--SmartThemeBlurTintColor);
+  border-color: transparent;
+  opacity: 1;
+}
+
+.stwid--book-check[aria-checked="mixed"]::before {
+  content: "−";
+}
+
+.stwid--book-group-count {
+  flex: none;
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
+
+.stwid--book-selection {
+  flex: none;
+  display: grid;
+  align-items: center;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35em;
+  padding: 0.4em 0 0.2em;
+  border-top: 1px solid var(--SmartThemeBorderColor);
+  font-variant-numeric: tabular-nums;
+}
+
+.stwid--book-selection output {
+  grid-column: 1 / 3;
+  padding-inline-start: 0.4em;
+  font-weight: 600;
+  font-size: 0.95em;
+}
+
+.stwid--book-selection .stwid--books-move {
+  grid-column: 1 / -1;
+}
+
+#WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"]) .stwid--touch-button {
+  gap: 0.35em;
+  padding-inline: 0.4em;
+  overflow-wrap: anywhere;
+}
+
+#WorldInfo .stwid--picking-books button:disabled {
+  opacity: var(--stwid-state-disabled-opacity);
+  cursor: default;
+}
+
+#WorldInfo .stwid--picking-books :focus-visible {
+  outline: var(--stwid-focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 1000px) {
+  /* During rotation the desktop splitter keeps its inline width until
+     its debounced resize runs. Fit the selection bar on the first frame. */
+  #WorldInfo .stwid--list.stwid--picking-books {
+    min-width: 100%;
+    max-width: 100%;
+  }
+
+  /* Keep a book reachable with a short viewport or enlarged text.
+     The actions can scroll independently if they exceed the space. */
+  #WorldInfo .stwid--picking-books .stwid--books {
+    flex-basis: 0;
+    min-height: min(56px, 25%);
+  }
+
+  .stwid--book-selection {
+    flex-shrink: 1;
+    min-height: 44px;
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  #WorldInfo .stwid--book-check {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 499px) {
+  #WorldInfo .stwid--book-selection .stwid--touch-button {
+    padding-inline: 3px;
+  }
+}
+
+@media (max-width: 360px) {
+  #WorldInfo .stwid--books-done i {
+    display: none;
+  }
+}
+
+@media (min-width: 500px) and (max-width: 1000px) {
+  /* Fit one row in landscape when possible. With larger fonts, wrap
+     whole controls before the selection count can be squeezed out. */
+  .stwid--book-selection {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+
+  .stwid--book-selection output {
+    flex: 1 1 7.5em;
+    align-self: center;
+  }
+
+  .stwid--book-selection .stwid--touch-button {
+    flex: 1 0 auto;
+  }
+
+  .stwid--books-done {
+    order: 1;
+  }
+}
+
+@media (min-width: 1001px) {
+  #WorldInfo .stwid--foldersGroup {
+    flex-wrap: wrap;
+  }
+
+  #WorldInfo .stwid--control-folder-select:not([hidden]) {
+    width: auto;
+    gap: 0.4em;
+  }
+
+  #WorldInfo .stwid--control-folder-select::after {
+    content: attr(aria-label);
+    font: 500 0.9rem/1.2 var(--mainFontFamily, sans-serif);
+  }
+
+  #WorldInfo .stwid--book-selection {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.7fr);
+  }
+
+  .stwid--book-selection :is(.stwid--books-move, .stwid--books-done) {
+    grid-column: 3;
+  }
+
+  #WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"]) .stwid--touch-button:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.2em;
+    min-width: 0;
+    font: inherit;
+    color: inherit;
+    margin: 0;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: var(--stwid-radius-m);
+    background: var(--black30a);
+    cursor: pointer;
+  }
+
+  #WorldInfo .stwid--book-selection .stwid--touch-button.stwid--books-range:not([hidden]) {
+    display: none;
+  }
+
+  [data-sheet="move-books"] .stwid--sheet-close {
+    min-width: 2.2em;
+  }
+
+  #WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"]) .stwid--touch-button:hover:enabled {
+    background: var(--stwid-state-hover-bg);
+  }
+
+  #WorldInfo .stwid--sheet[data-sheet="move-books"][open] {
+    width: min(32rem, 92vw);
+    max-height: 90dvh;
+    min-width: 0;
+    padding: 0;
+    margin: auto;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: var(--stwid-radius-xl);
+    color: var(--SmartThemeBodyColor);
+    background: var(--SmartThemeBlurTintColor);
+    background-color: rgb(from var(--SmartThemeBlurTintColor) r g b / 1);
+    overflow: hidden;
+  }
+
+  .stwid--sheet[data-sheet="move-books"]::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+
+  [data-sheet="move-books"] .stwid--sheet-surface {
+    display: flex;
+    flex-direction: column;
+    max-height: 88dvh;
+  }
+
+  [data-sheet="move-books"] .stwid--sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.6em 1em;
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+  }
+
+  [data-sheet="move-books"] .stwid--sheet-body {
+    padding: 0.75em 1em;
+    overflow: auto;
+  }
+}
+
+#WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"])
+  :is(.stwid--books-move, .stwid--move-confirm):not([hidden]) {
+  font-weight: 600;
+  background: var(--stwid-state-selected-bg-strong);
+  border-color: var(--SmartThemeQuoteColor);
+}
+
+#WorldInfo [data-sheet="move-books"] fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+[data-sheet="move-books"] legend {
+  font-weight: 600;
+  margin-bottom: 0.4em;
+}
+
+#WorldInfo [data-sheet="move-books"] .text_pole:not([hidden]) {
+  width: 100%;
+  padding-inline: 0.65em;
+  margin: 0;
+}
+
+#WorldInfo [data-sheet="move-books"] [hidden] {
+  display: none;
+}
+
+.stwid--move-folders {
+  margin-block: 0.45em;
+  max-height: min(13rem, 32dvh);
+  overflow-y: auto;
+  border-block: 1px solid var(--SmartThemeBorderColor);
+}
+
+#WorldInfo .stwid--move-folders label {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  min-height: 44px;
+  padding: 0.5em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  border-radius: var(--stwid-radius-m);
+}
+
+.stwid--move-folders label span,
+.stwid--move-stats strong,
+.stwid--move-review .stwid--move-source {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.stwid--move-folders label:hover,
+.stwid--move-review summary:hover {
+  background: var(--stwid-state-hover-bg);
+}
+
+.stwid--move-folders label:has(input:checked) {
+  background: var(--stwid-state-selected-bg-strong);
+}
+
+#WorldInfo .stwid--move-folders input {
+  flex: none;
+  margin: 0;
+  width: 1em;
+  height: 1em;
+  accent-color: var(--SmartThemeQuoteColor);
+}
+
+#WorldInfo [data-sheet="move-books"] .stwid--move-create:not([hidden]) {
+  width: 100%;
+  margin-bottom: 0.45em;
+}
+
+.stwid--move-review summary {
+  cursor: pointer;
+  display: list-item;
+  padding: 0.7em 0.4em;
+  min-height: 44px;
+}
+
+.stwid--move-review ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.stwid--move-review li {
+  border-top: 1px solid var(--SmartThemeBorderColor);
+  padding: 0.4em 0.5em;
+  overflow-wrap: anywhere;
+  content-visibility: auto;
+  contain-intrinsic-height: auto 3.5em;
+}
+
+.stwid--move-review small {
+  display: block;
+  opacity: 0.8;
+}
+
+.stwid--move-review .stwid--move-failed,
+.stwid--folder-error:not(:empty) {
+  color: var(--stwid-warning-color);
+  padding-block: 0.4em;
+}
+
+.stwid--move-stats {
+  padding: 0.6em;
+  border-radius: var(--stwid-radius-m);
+  background: var(--stwid-state-selected-bg);
+  margin-block: 0.45em;
+  overflow-wrap: anywhere;
+}
+
+.stwid--move-stats > div {
+  font-size: 0.93em;
+  margin-top: 0.2em;
+}
+
+#WorldInfo [data-sheet="move-books"] .stwid--sheet-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 0.5em;
+  padding: 0.65em 0.9em;
+  border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+.stwid--move-status {
+  grid-column: 1 / -1;
+  font-size: 0.93em;
+  overflow-y: auto;
+  max-height: min(4.5em, 16dvh);
+}
+
+.stwid--move-status:empty {
+  display: none;
+}

@@ -16,5 +16,9 @@ export default defineConfig({
     use: { browserName, viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: 1,
       userAgent: browserName === 'webkit' ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1' : 'Mozilla/5.0 (Linux; Android 15; Mobile QA) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36',
     },
+  }))).concat(['chromium', 'webkit'].map(browserName => ({
+    name: `${browserName}-desktop`,
+    testMatch: 'book-moves.spec.mjs',
+    use: { browserName, viewport: { width: 1440, height: 1000 }, isMobile: false, hasTouch: false },
   }))),
 });

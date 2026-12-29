@@ -180,6 +180,7 @@ export const installDrawerObservers = ({
     if (!drawerIsOpen && drawerWasOpen) {
       closeContextMenu();
       closeSheets?.();
+      getListPanelApi?.()?.endBookSelection?.();
       getListPanelApi?.()?.resetDrawerRendering?.();
     }
     drawerWasOpen = drawerIsOpen;

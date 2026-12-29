@@ -1,5 +1,86 @@
 # WorldInfoDrawer validation
 
+## December 29, 2026 — moving several books to one folder
+
+These checks used disposable SillyTavern 1.20.1 profiles, synthetic books
+and Hide Primary Lorebooks `e276599`. The
+[walkthrough](tests/mobile/README.md#moving-books-on-desktop-and-mobile)
+shows the selection controls, review and partial failure on both layouts.
+
+- Node 26.2.0 passed 261 Drawer tests and 6 companion tests with
+  `node --experimental-vm-modules --test tests/*.test.mjs`. The new tests
+  cover ordered ranges and counts with 5,000 books, exact names, interrupted
+  searches, visibility changes while a save is queued, and reconciliation.
+  The Drawer can skip processing its own saved payload during a batch.
+  An unrelated edit, a mixed batch or a change in library membership still
+  goes through the normal update path.
+- The browser cases use the actual folder, search and visibility controls.
+  They check that selecting, reviewing and cancelling leave the books alone.
+  The save tests count requests and compare the stored book with its original
+  data after a reload. Only the folder changes. They cover books already in
+  the destination, rejected folder creation, deleted destinations, an entry
+  draft, and a book that becomes primary while a different save is pending.
+- The separate [assignment check](tests/mobile/verify-primary-assignments.mjs)
+  used SillyTavern's native primary and additional character, chat and persona
+  pickers. It moved the two assigned books to a new folder, checked all four
+  assignments on the server and reopened each picker after a reload.
+  The test restored the synthetic persona's previous setting.
+
+The final [Playwright 1.64.0 suite](tests/mobile/README.md#reproducing-the-checks)
+covered 646 distinct cases. The 15 new cases ran on seven touch viewports
+and a 1440 × 1000 desktop in each engine, for 240 cases. One hides the
+companion from extension discovery and starts without any folders. The
+remaining 406 cover existing Drawer, Entry Manager and integration behavior.
+
+The parallel run passed 323/323 in Chromium and 321/323 in WebKit, with
+no skips or automatic retries. At 390 × 420 WebKit timed out waiting to
+tap **Select book** in the retry test, before any book was saved. At
+390 × 844 the collapsed-book navigation assertions passed but the error
+check caught a host `/api/settings/save` failure. Each affected file ran
+separately on its original profile with unchanged source, assertions and
+timeouts. The 15 book move cases and eight performance regression cases
+all passed in isolation, covering both failures.
+
+### Layout and draft checks
+
+The first browser run exposed a brief horizontal overflow on rotation.
+The desktop divider retains its inline width until its debounced resize
+runs. Selection mode now fits the mobile panel immediately. The breakpoint
+test also measures the bar with simulated 320 and 1,160 pixel divider widths.
+At 610 × 320 it checks the range prompt with 23 pixel text. A separate
+Chromium and WebKit check sampled 14 widths from 320 to 1,440 pixels with
+the selection bar set to 15, 20, 23 and 28 pixel text. No buttons overlapped,
+the count fit, and the list retained at least 44 pixels of height. On a
+short screen the bar can scroll to keep a book within reach.
+
+An earlier draft test assumed that a debounced autosave could not finish
+before the assertion. The current test holds the actual request, checks that
+the draft stays open and that stored data is unchanged, then releases the
+request and checks that exactly one title edit saved with the same metadata.
+
+### Failure handling
+
+The browser test interrupts one `/api/worldinfo/edit` request. SillyTavern
+has already cached the proposed data at that point. The Drawer invalidates
+that cache entry and reloads the affected book. The picker keeps the failed
+book checked and retry sends just that book. A visibility change can prevent
+a queued save up to submission. It cannot recall a request already sent.
+
+SillyTavern 1.20.1's `saveWorldInfo` rejects on a network failure. Its
+`_save` helper does not check the HTTP response status before announcing
+the update. A server error that resolves through this API as a successful
+save cannot trigger the retry prompt. The extension uses the host API
+and does not perform a second network read for every successful save.
+
+A separate run with Hide Primary Lorebooks absent selected all 1,000
+synthetic books on desktop and on an emulated phone. Both runs opened
+and cancelled the review, preserved the expanded books and restored the
+visible entry rows without a book write or another read.
+
+The touch runs emulate viewports and input. They do not measure physical
+phones or native keyboards. See the [timing results](PERFORMANCE.md)
+for the separate comparison with `ee84634`.
+
 ## December 28, 2026 — mobile browsing, editing and Entry Manager
 
 The changes use the existing 1,000 CSS pixel breakpoint. Testing used

@@ -61,8 +61,12 @@ export function mountMobileTools({ filter, iconTab, tabContentsById, searchContr
     indicator.hidden = !count;
     indicator.textContent = String(count);
     tools.setAttribute('aria-label', count ? `Tools, ${count} active filter${count === 1 ? '' : 's'}` : 'Tools');
-    tools.hidden = TOOL_TABS.every(id => tabContentsById.get(id).hidden)
-      && !iconTab.querySelector(':scope > :is(.stwid--show-primary, .stwid--show-all-rows):not([hidden])');
+    if (runtime.bookSelection) {
+      tools.hidden = tabContentsById.get('visibility').hidden && !iconTab.querySelector(':scope > .stwid--show-primary');
+    } else {
+      tools.hidden = TOOL_TABS.every(id => tabContentsById.get(id).hidden)
+        && !iconTab.querySelector(':scope > :is(.stwid--show-primary, .stwid--show-all-rows):not([hidden])');
+    }
   };
   search.addEventListener('input', update);
   searchEntriesCheckbox.setAttribute('aria-description', 'Include titles and keywords with two or more search characters');

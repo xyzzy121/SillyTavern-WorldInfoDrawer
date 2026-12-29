@@ -273,6 +273,47 @@ test('deleting the final expanded book updates collapse-all once after structura
   api.cleanup();
 });
 
+test('batch saves only bypass repeated work for exact folder payloads in an unchanged library', async () => {
+  const names = ['A', 'B'];
+  const cache = { A: makeBook(), B: makeBook() };
+  const savedA = { entries: cache.A.entries, metadata: { folder: 'Destination' } };
+  let filters = 0, invalidations = 0, active = true;
+  const hooks = {
+    invalidateSearchFilter() { invalidations++; },
+    async refreshSearchFilter() { filters++; },
+  };
+  const handler = await makeHandler({ names, hooks });
+  const api = handler.initWIUpdateHandler({
+    cache, getCurrentEditor: () => null, setCurrentEditor() {},
+    getEditorPanelApi: () => null, getRefreshBookSourceLinks: () => null,
+    getListPanelApi: () => ({
+      isSavedFolderMove: (name, value) => active && name === 'A' && value === savedA,
+      setCacheMetadata(name, metadata) { cache[name].metadata = metadata; },
+      sortEntriesIfNeeded() {},
+    }),
+  });
+  await api.updateWIChange('A', savedA);
+  assert.equal(invalidations, 0);
+  assert.equal(filters, 0);
+  await api.updateWIChange('A', structuredClone(savedA));
+  assert.equal(filters, 1, 'A second write to the same name must still reconcile');
+  await Promise.all([
+    api.updateWIChange('A', savedA),
+    api.updateWIChange('B', { entries: cache.B.entries, metadata: { folder: 'Other' } }),
+  ]);
+  assert.equal(filters, 2, 'A mixed batch must still reconcile');
+  assert.equal(cache.B.metadata.folder, 'Other');
+  names.pop();
+  await api.updateWIChange('A', savedA);
+  assert.equal(filters, 3);
+  assert.equal(Object.hasOwn(cache, 'B'), false);
+  active = false;
+  await api.updateWIChange('A', savedA);
+  assert.equal(filters, 4);
+  assert.equal(invalidations, 4);
+  api.cleanup();
+});
+
 test('content-only updates skip title sorting and search but still affect length sort', async () => {
   const { syncBookEntriesAndDom, affectsEntrySort } = await makeHandler();
   const cache = { A: makeBook() };

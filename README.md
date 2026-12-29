@@ -31,7 +31,7 @@ If WorldInfoDrawer is already installed, replace its existing extension folder i
 
 World Info Drawer 2.4.0 and [Hide Primary Lorebooks 1.1.0](https://github.com/xyzzy121/SillyTavern-HidePrimaryLorebooks) share one **Show primary character lorebooks** checkbox. Find it under **Visibility** on desktop or **Tools → Visibility** on a phone. If that tab is hidden, the checkbox stays available above the desktop book list or inside **Tools**. It starts unchecked on each page load. Both extensions work independently. With an older or disabled companion the Drawer keeps its usual filters.
 
-While unchecked, the Drawer hides books used as primary lore by any character, including shared and active books. This applies to All Books, All Active, search, Add Lorebooks and Entry Manager. Checking the box makes primary books available under the other filters. A book linked only as additional lore stays eligible.
+While unchecked, the Drawer hides books used as primary lore by any character, including shared and active books. This applies to All Books, All Active, search, Select books, Add Lorebooks and Entry Manager. Checking the box makes primary books available under the other filters. A book linked only as additional lore stays eligible.
 
 Visibility changes leave your active books, chat, character and persona assignments intact. All books remain available in SillyTavern's assignment menus. A direct link can still open a hidden entry. The Drawer continues to load the full library.
 
@@ -43,6 +43,7 @@ The compact layout applies automatically at widths up to 1,000 CSS pixels, inclu
 
 - **Search** stays above the list. Check **Entries** to include titles and keywords once you type two characters. The × clears your query. **Tools** groups lorebook, folder, visibility, sorting and settings controls. Its badge counts active filters, including hidden primary lorebooks. You can still hide individual tabs in Extension Settings.
 - Open the **three-dot menu** beside a book or folder to see its full name and choose **New Entry** or **New Book in Folder**. The activation checkbox and expand button stay in the list.
+- **Move several books** with **Tools → Folders → Select books**. You can also start with **⋯ → Select book** on the first book. [See how the selection works](#move-several-books-to-one-folder).
 - **Tap an entry’s text** to edit its title, primary keywords and content. Use **Focus** for more writing space. Expand the four sections below the content for activation, matching, recursion, timing and other settings. If changes haven’t saved, **Back to Books** keeps your draft open and shows a warning. The switch on an entry row toggles it. Its three-dot menu lets you edit, select or change strategy.
 - **Check an entry** to start selecting. Tap other rows in the same book to add or remove them. For a range, select the first entry, tap **Range**, then tap the last one. This includes offscreen matches and skips filtered entries. Earlier selections survive a search. Tap **Range** again to cancel the pending range or **Done** to clear the selection.
 - **Move**, **Copy** and **Delete** act on the entire selection. The bottom bar counts selected entries and shows how many are hidden by filters. The destination picker searches all available books independently of the Drawer search. Choose the current book with **Copy** to duplicate entries. Hidden primary books stay out of the picker. Delete always asks for confirmation on mobile. Move and Copy also ask when some selected entries are hidden.
@@ -64,10 +65,21 @@ Close a sheet using its ×, the backdrop or Escape. Scrolling the sheet keeps it
 - Import or export whole folder groups to move sets of books in one step.
 - Use the top list controls to collapse or expand all folders at once.
 - Use folder actions (rename, delete, export, import, create book) from one menu.
-- Choose **Add Lorebooks…** from a folder menu to move several existing books into that folder. Search by book or folder name, select individual books or **Select visible**, then choose **Add selected**. Selections remain checked when the search changes; **Clear selection** clears all selections, including hidden results.
-- Each book belongs to one folder, so adding a book moves it from its previous folder. Books already in the destination are marked and cannot be selected. Save or discard editor drafts first; if any moves fail, the dialog keeps those books selected for **Retry selected**. Successful moves stay saved, and the drawer refreshes once after the batch.
-- On small screens, the whole add-lorebooks form can scroll so long folder names never hide the action buttons. Touchscreen controls have a minimum height of 44 pixels.
 - Run Entry Manager on a single folder scope when you only want to reorder books in that folder.
+
+#### Move several books to one folder
+
+1. On desktop, choose **Folders → Select books**. On a phone, choose **Tools → Folders → Select books**. To start with a particular book checked, open its **⋯ → Select book** menu. This shortcut also works with the Folders tab hidden or Folder Grouping off.
+2. Check books or tap their titles. A folder checkbox selects all matching books inside it, even when collapsed. A dash means only some matches are checked. Use the folder arrow to look inside. To select a range, choose the first book, then **Shift-click** the last on desktop or tap **Range** and the last book on a phone.
+3. Choose **Move to folder**. Search for an existing folder or choose **New folder** and enter a name. Open **Review selected lorebooks** to check their names and current folders. The confirmation counts only books that need to move. If one of four checked books is already in that folder, choose **Move 3 books**.
+
+**Select all** adds every book matching the current search and visibility filters, including books offscreen. Change the search to add more books. Earlier selections stay checked and the bar counts how many are hidden by the new filters. They still move. A primary book hidden by Hide Primary Lorebooks leaves the selection. **Clear** removes all selections. **Cancel** or **Escape** closes the picker and keeps your choices. **Done** exits selection mode.
+
+Each book belongs to one folder. Moving it changes its folder metadata and leaves entries, activation, and chat, character and persona assignments intact. Save or discard entry edits before starting. If entries are selected, the Drawer asks before clearing that selection. A new folder is created only when you confirm. Saves run one book at a time. If SillyTavern reports a failed save, successful moves stay saved and you can use **Retry selected** for the remaining books.
+
+If you already have the destination folder open, its **⋯ → Add Lorebooks…** action still works. Search by book or folder name, check individual books or use **Select visible**, then choose **Add selected**. The picker marks books already in that folder. **Clear selection** also clears choices hidden by the search.
+
+[See the desktop and phone walkthrough](tests/mobile/README.md#moving-books-on-desktop-and-mobile).
 
 ### 📇 Entry Manager for bulk work
 

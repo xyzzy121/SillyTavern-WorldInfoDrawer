@@ -183,6 +183,12 @@ const createBookMenuUiHelpers = ({
 
     const moveBook = buildMoveBookMenuItem(name, closeMenu);
     if (moveBook) menu.append(moveBook);
+    menu.append(createBookMenuActionItem({
+      itemClass: 'stwid--select-book',
+      iconClass: 'fa-list-check',
+      labelText: 'Select book',
+      onClick: () => state.startBookSelection(name),
+    }));
 
     menu.append(
       buildFillTitlesMenuItem(name, closeMenu, {

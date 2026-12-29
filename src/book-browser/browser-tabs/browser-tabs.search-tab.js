@@ -191,11 +191,14 @@ const buildSearchRow = (searchRow, listPanelState, runtime, updateFolderActiveTo
   let disposed = false;
   let completedSignature = null;
   let running = false;
+  const isSearchPending = () => running || timer != null;
   const filteredRowRoots = new Map();
   const invalidateSearchFilter = () => {
     generation += 1;
     clearTimeout(timer);
     timer = null;
+    if (running) completedSignature = null;
+    running = false;
   };
   const applySearchFilter = async (runGeneration, bookNames = null) => {
     if (disposed || runGeneration !== generation) return Promise.resolve(false);
@@ -206,6 +209,7 @@ const buildSearchRow = (searchRow, listPanelState, runtime, updateFolderActiveTo
     const scope = !running && completedSignature === signature && bookNames
       ? new Set(bookNames) : null;
     running = true;
+    runtime.bookSelection?.pause();
     const applied = await applyBookBrowserSearchFilter({
       runtime,
       listPanelState,
@@ -219,6 +223,11 @@ const buildSearchRow = (searchRow, listPanelState, runtime, updateFolderActiveTo
     if (runGeneration === generation) {
       running = false;
       completedSignature = applied ? signature : null;
+      if (applied) runtime.bookSelection?.sync();
+      // Entering selection can unmount entry rows during a yielding scan.
+      // If no newer query took over, finish the search against the data
+      // before allowing Select all or a range to use the results.
+      else if (runtime.bookSelection) queueSearchFilter();
     }
     return applied;
   };
@@ -232,6 +241,7 @@ const buildSearchRow = (searchRow, listPanelState, runtime, updateFolderActiveTo
     // during the debounce interval for the next input.
     invalidateSearchFilter();
     if (disposed) return;
+    runtime.bookSelection?.pause();
     const runGeneration = generation;
     timer = setTimeout(() => {
       timer = null;
@@ -270,7 +280,7 @@ const buildSearchRow = (searchRow, listPanelState, runtime, updateFolderActiveTo
     if (roots.size) filteredRowRoots.set(world, roots);
     else filteredRowRoots.delete(world);
   };
-  return { search, searchEntriesCheckbox, refreshSearchFilter, invalidateSearchFilter, releaseSearchRows, registerSearchRows, cleanup };
+  return { search, searchEntriesCheckbox, isSearchPending, refreshSearchFilter, invalidateSearchFilter, releaseSearchRows, registerSearchRows, cleanup };
 };
 
 export const createSearchRow = (listPanelState, runtime, updateFolderActiveToggles) => {

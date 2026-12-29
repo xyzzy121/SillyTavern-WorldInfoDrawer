@@ -55,6 +55,10 @@ const createFoldersViewSlice = ({ listPanelState, runtime, selectionDnDSlice }) 
         const currentFolderDom = listPanelState.getFolderDom(folderName);
         const books = currentFolderDom?.books;
         if (!books) return;
+        if (runtime.bookSelection) {
+          runtime.bookSelection.toggleFolderExpansion(folderName);
+          return;
+        }
         bulkFolderCollapsedIntent = null;
         const isCollapsed = !books.classList.contains(FOLDER_COLLAPSED_CLASS);
         setFolderCollapsedAndPersist(folderName, isCollapsed);

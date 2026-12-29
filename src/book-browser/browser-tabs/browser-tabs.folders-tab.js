@@ -33,7 +33,7 @@ export const createFoldersTabContent = ({ dom, registerFolderName, Popup, getLis
     'fa-circle-question',
     'stwid--field-group__label-hint',
   );
-  foldersGroupHint.title = 'Create, import, or collapse folders';
+  foldersGroupHint.title = 'Organize books and folders';
   foldersGroupLabel.append(foldersGroupHint);
   foldersGroup.append(foldersGroupLabel);
 
@@ -91,6 +91,13 @@ export const createFoldersTabContent = ({ dom, registerFolderName, Popup, getLis
     onClick: () => {
       getListPanelApi()?.openFolderImportDialog?.();
     },
+  });
+
+  createFolderActionButton({
+    controlKey: 'select',
+    iconClass: 'fa-list-check',
+    title: 'Select books',
+    onClick: () => getListPanelApi()?.startBookSelection(),
   });
 
   const collapseAllFoldersToggle = document.createElement('button');

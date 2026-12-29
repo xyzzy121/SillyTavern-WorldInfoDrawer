@@ -394,3 +394,44 @@ test('a completed multi-book entry search aggregates folder state exactly once',
   assert.equal(harness.folderUpdates, 1);
   assert.equal(harness.state.entrySearchCacheEntryCount, 500);
 });
+
+test('book selection waits for a fresh search when entering it unmounts rows during a scan', async () => {
+  const book = makeBook(450);
+  const h = await makeHarness({ Library: book });
+  const { controls, runtime } = h;
+  controls.search.value = 'no such entry';
+  controls.searchEntriesCheckbox.checked = true;
+  h.blockNextYield();
+  const running = controls.refreshSearchFilter();
+  assert.equal(controls.isSearchPending(), true);
+  let syncs = 0;
+  runtime.bookSelection = {
+    pause() {},
+    sync() {
+      assert.equal(controls.isSearchPending(), false);
+      syncs++;
+    },
+  };
+  // Releasing the rows replaces their registry even though the actual
+  // entries and the user's current query haven't changed.
+  book.dom.entry = {};
+  book.rowRender = { status: 'unmounted' };
+  h.releaseYield();
+  assert.equal(await running, false);
+  assert.equal(syncs, 0);
+  assert.equal(controls.isSearchPending(), true);
+  assert.equal(h.timers.size, 1);
+  h.fireTimers();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(syncs, 1);
+  assert.equal(controls.isSearchPending(), false);
+  assert.equal(book.dom.root.classList.contains(filterClass), true);
+
+  controls.search.value = 'needle';
+  controls.search.dispatchEvent({ type: 'input' });
+  assert.equal(controls.isSearchPending(), true);
+  controls.cleanup();
+  h.fireTimers();
+  assert.equal(syncs, 1);
+  assert.equal(controls.isSearchPending(), false);
+});

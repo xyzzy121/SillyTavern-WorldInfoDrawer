@@ -1,7 +1,7 @@
 // Only the disposable compatibility profile. No provider requests or generation.
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
-import { closeSheet, loadHost, openSheet, reloadHost, openDrawer, book } from './helpers.mjs';
+import { closeSheet, loadHost, openSheet, reloadHost, openDrawer, book, readBook, sheet } from './helpers.mjs';
 
 const host = new URL(process.env.ST_BASE_URL);
 assert.ok(host.protocol === 'http:' && host.hostname === '127.0.0.1' && Number(host.port) >= 8001,
@@ -59,11 +59,33 @@ async function checkHidden() {
   for (const name of [primary, extra]) {
     await expect(book(page, name)).toHaveCount(1);
     await expect(book(page, name)).toBeHidden();
+    await expect(book(page, name)).toHaveClass(/stwid--filter-visibility/);
     await expect(page.locator('#hide-primary-lorebooks-editor option').filter({ hasText: name })).toHaveCount(0);
   }
   await closeSheet(page);
   await page.locator('.stwid--drawer-close').click();
   await expect(page.locator('.stwid--body[data-extension-src]')).toBeHidden();
+}
+
+async function moveAssignedBooks() {
+  await openDrawer(page);
+  await openSheet(page, 'tools');
+  await page.locator('#stwid-show-primary-lorebooks').check();
+  await closeSheet(page);
+  await book(page, primary).getByRole('button', { name: 'Book menu' }).tap();
+  await page.locator('.stwid--context-menu').getByRole('button', { name: 'Select book', exact: true }).tap();
+  await book(page, extra).getByRole('checkbox', { name: 'Select book ' + extra, exact: true }).tap();
+  const bar = page.locator('.stwid--book-selection');
+  await bar.getByRole('button', { name: 'Move to folder' }).tap();
+  const modal = sheet(page, 'move-books');
+  const create = modal.getByRole('button', { name: 'New folder', exact: true });
+  await expect(modal).toBeVisible();
+  if (await create.isVisible()) await create.tap();
+  const folder = prefix + ' Folder';
+  await modal.getByRole('textbox', { name: 'New folder name' }).fill(folder);
+  await modal.getByRole('button', { name: 'Move 2 books', exact: true }).tap();
+  await expect(bar).toHaveCount(0);
+  for (const name of [primary, extra]) assert.equal((await readBook(page, name)).metadata.folder, folder);
 }
 
 async function assignment(type, name, verifyOnly = false) {
@@ -171,6 +193,9 @@ try {
   const expected = { character: primary, additional: [extra], chat: primary, persona: extra };
   await expect.poll(() => readBack(avatar), { timeout: 15000 }).toEqual(expected);
   console.log('All four assignments persisted', JSON.stringify(expected));
+  await moveAssignedBooks();
+  assert.deepEqual(await readBack(avatar), expected);
+  console.log('Moving both books preserved all four assignments.');
   await reloadHost(page);
   await selectTarget(avatar);
   await checkHidden();

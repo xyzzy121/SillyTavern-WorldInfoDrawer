@@ -1,5 +1,6 @@
 import { closeContextMenu } from '../shared/context-menu.js';
 import { cloneMetadata } from '../shared/sort-helpers.js';
+import { reloadBooksFromDisk } from '../shared/book-reload.js';
 import { beginEntryNavigation } from '../shared/entry-navigation.js';
 import {
   getFolderFromMetadata,
@@ -196,6 +197,8 @@ const ensureEntryVisible = async (name, uid, isCurrent = () => true) => {
 const openEntry = async (name, uid) => {
   const book = state.cache[name];
   if (uid == null || !book?.entries?.[uid] || state.isDirtyCheck?.()) return false;
+  if (state.bookSelection?.saving) return false;
+  state.bookSelection?.end({ restore: false });
   // External navigation can arrive while a modal owns the list controls.
   // Restore them before hiding the list or scrolling to the requested row.
   state.closeMobileSheet?.();
@@ -395,20 +398,25 @@ const buildLatestBookSavePayload = (latest) => {
 // The whole load-modify-save rides the drawer's per-book save queue so a
 // metadata write can never interleave with (and overwrite) a concurrent entry
 // save to the same book.
-const saveBookMetadataUpdate = async (name, updateMetadata, messages) =>
+const saveBookMetadataUpdate = async (name, updateMetadata, messages, guard) =>
   state.enqueueBookSave(name, async () => {
+    const blocked = guard?.();
+    if (blocked) return { ok: false, error: blocked };
     let latest;
     try {
       latest = await state.loadWorldInfo(name);
     } catch (error) {
       console.warn(messages.loadWarn, error);
-      toastr.error(messages.loadError);
+      if (!guard) toastr.error(messages.loadError);
       return { ok: false, error: 'load_failed' };
     }
-    if (!latest || typeof latest !== 'object') {
+    if (!latest || typeof latest !== 'object' ||
+        (guard && (!latest.entries || typeof latest.entries !== 'object'))) {
       return { ok: false, error: 'book_missing' };
     }
 
+    const reason = guard?.(latest.metadata);
+    if (reason) return { ok: false, error: reason };
     const nextPayload = buildLatestBookSavePayload(latest);
     const updateResult = updateMetadata(nextPayload.metadata);
     if (updateResult?.ok === false) {
@@ -419,12 +427,16 @@ const saveBookMetadataUpdate = async (name, updateMetadata, messages) =>
       await state.saveWorldInfo(name, nextPayload, true);
     } catch (error) {
       console.warn(messages.saveWarn, error);
-      toastr.error(messages.saveError);
+      // The host has already cached the submitted payload. Recover before
+      // releasing the queue or a retry can mistake the rejection for success.
+      if (guard) await reloadBooksFromDisk([name]);
+      else toastr.error(messages.saveError);
       return { ok: false, error: 'save_failed' };
     }
 
     if (state.cache[name]) {
       setCacheMetadata(name, nextPayload.metadata);
+      if (guard && state.bookSelection?.saving) state.bookSelection.saved.set(nextPayload, name);
     }
     return { ok: true, nextPayload, updateResult };
   });
@@ -524,7 +536,7 @@ const clearBookSortPreferences = async () => {
   return { ok: true, failedBooks };
 };
 
-const setBookFolder = async (name, folderName) => {
+const setBookFolder = async (name, folderName, { guard } = {}) => {
   const saveResult = await saveBookMetadataUpdate(
     name,
     (metadata) => {
@@ -543,6 +555,7 @@ const setBookFolder = async (name, folderName) => {
       saveWarn: `[STWID] Failed to save folder change for "${name}".`,
       saveError: `Could not move "${name}" to the selected folder.`,
     },
+    guard,
   );
   if (!saveResult.ok) {
     return saveResult;
@@ -661,6 +674,7 @@ const runRefreshWorker = async () => {
     if (generation === refreshWorkerGeneration) {
       workerState.dom.drawer.body.classList.remove(LOADING_STATE_CLASS);
       refreshWorkerPromise = null;
+      workerState.bookSelection?.sync();
     }
   }
 };
@@ -668,6 +682,7 @@ const runRefreshWorker = async () => {
 const refreshList = async () => {
   closeContextMenu();
   if (!listPanelInitialized) return;
+  state.bookSelection?.pause();
   const generation = refreshWorkerGeneration;
   refreshRequestToken += 1;
   booksViewSlice?.invalidate();
@@ -731,7 +746,33 @@ const isBookDomFilteredOut = (bookRoot) =>
 const updateFolderActiveToggles = () => {
   foldersViewSlice?.updateFolderActiveToggles({ isBookDomFilteredOut });
   state.dom.mobileSelection?.update();
+  state.bookSelection?.sync();
   if (!refreshWorkerPromise) void updateEntryDemand().catch(reportRowRenderError);
+};
+
+// Load the controls on the first explicit request. Normal browsing doesn't
+// allocate book selection controls or subscribe to any extra row events.
+const startBookSelection = async (initialName) => {
+  const owner = state;
+  if (owner.bookSelection || owner.startingSelection || !listPanelInitialized) return;
+  owner.startingSelection = true;
+  try {
+    const { startSelectingBooks } = await import('./book-list/book-selection.js');
+    const current = () => owner === state && listPanelInitialized && owner.list.isConnected;
+    if (!current()) return;
+    await startSelectingBooks({
+      runtime: owner, listPanelState, initialName, current,
+      pending: () => Boolean(refreshWorkerPromise || filterBarSlice?.isSearchPending()),
+      clearEntries: () => selectionDnDSlice.selectEnd(),
+      cancelPendingReveal, updateCollapseAllFoldersToggle,
+    });
+  } catch (error) {
+    owner.bookSelection?.end();
+    console.error('[STWID] Could not select books.', error);
+    toastr.error('Could not start book selection.');
+  } finally {
+    owner.startingSelection = false;
+  }
 };
 
 const setupBooks = (list) => {
@@ -749,6 +790,7 @@ const setupBooks = (list) => {
 
 const teardownListPanel = () => {
   cancelPendingReveal();
+  state.bookSelection?.end({ restore: false, dispose: true });
   closeContextMenu();
   if (listPanelState.folderMenuActions) closeAddLorebooksDialog(listPanelState.folderMenuActions);
   booksViewSlice?.cleanup?.();
@@ -862,6 +904,10 @@ const wireSlices = () => {
 };
 
 const getListPanelApi = () => ({
+  startBookSelection,
+  endBookSelection: () => state.bookSelection?.end({ restore: false }),
+  isSavedFolderMove: (name, data) =>
+    state.bookSelection?.saving && state.bookSelection.saved.get(data) === name,
   applyActiveFilter: state.applyActiveFilter,
   applyHiddenTabs,
   matchesEntry: (name, uid) => booksViewSlice.matchesEntry(name, uid),
@@ -912,6 +958,7 @@ const initBookBrowser = (options) => {
     teardownListPanel();
   }
   state = { ...options };
+  state.startBookSelection = startBookSelection;
   state.updateEntryDemand = () => updateEntryDemand().catch(reportRowRenderError);
   state.openEntry = openEntry;
   state.sortEntriesIfNeeded = sortEntriesIfNeeded;

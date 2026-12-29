@@ -638,13 +638,19 @@ export const initWIUpdateHandler = ({
     try {
       await callWaitForListRefreshIdle();
       if (!isQueueCurrent()) return;
-      uiRefreshHooks?.invalidateSearchFilter?.();
       const listPanelApi = getListPanelApi();
       const editorPanelApi = getEditorPanelApi();
       const isRefreshCurrent = listPanelApi?.captureRefreshGuard?.() ?? (() => true);
       const isCurrent = () => isQueueCurrent() && isRefreshCurrent();
       const previousNames = Object.keys(cache);
       const structureChanged = previousNames.length !== world_names.length || world_names.some((name) => !cache[name]);
+      // A batch move already applied its own metadata and will refresh once.
+      // Skip only exact saved payloads during that operation. A different
+      // payload (even for the same book), a removal or a mixed batch still
+      // runs the entire reconciliation and search pass.
+      if (!structureChanged && batch.every(({ name, data }) =>
+        data && listPanelApi?.isSavedFolderMove?.(name, data))) return;
+      uiRefreshHooks?.invalidateSearchFilter?.();
       const owner = getCurrentEditor();
       removeStaleCachedBooks({ cache, worldNames: world_names });
       if (owner && previousNames.includes(owner.name) && !cache[owner.name]) {

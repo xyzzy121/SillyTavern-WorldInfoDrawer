@@ -371,6 +371,7 @@ const createFilterBarSlice = ({
     },
     applyHiddenTabs,
     resetDrawerRendering: () => renderingOverride?.reset(),
+    isSearchPending: () => Boolean(searchControls?.isSearchPending()),
     refreshSearchFilter: (bookNames) => searchControls?.refreshSearchFilter(bookNames) ?? Promise.resolve(false),
     invalidateSearchFilter: () => searchControls?.invalidateSearchFilter(),
     releaseSearchRows: (world) => searchControls?.releaseSearchRows(world),

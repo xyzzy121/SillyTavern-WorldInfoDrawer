@@ -177,7 +177,7 @@ test('refresh failure preserves the saved result and is reported separately from
   assert.equal(h.selection.selected.size, 0);
 });
 
-test('bulk moves reuse the real queued folder writer and preserve entries, extras, metadata, and exact names', async () => {
+async function loadFolderWriter(reload = () => {}) {
   const source = await readFile(new URL('../src/book-browser/book-browser.js', import.meta.url), 'utf8');
   const context = vm.createContext({ structuredClone, console, toastr: { error: assert.fail } });
   const module = new vm.SourceTextModule(`${source}\nexport const configureTest = (value) => { state = value; }; export { setBookFolder };`, { context });
@@ -187,11 +187,17 @@ test('bulk moves reuse the real queued folder writer and preserve entries, extra
       .map((item) => [item.split(/\s+as\s+/)[0], () => {}]));
     if (specifier.endsWith('lorebook-folders.js')) Object.assign(exports, folders);
     if (specifier.endsWith('sort-helpers.js')) exports.cloneMetadata = structuredClone;
+    if (specifier.endsWith('book-reload.js')) exports.reloadBooksFromDisk = reload;
     return new vm.SyntheticModule(Object.keys(exports), function () {
       for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
     }, { context });
   });
   await module.evaluate();
+  return module.namespace;
+}
+
+test('bulk moves reuse the real queued folder writer and preserve entries, extras, metadata, and exact names', async () => {
+  const writer = await loadFolderWriter();
   const h = harness([" O'Brien [雨] 😀 ", '__proto__']);
   const books = new Map(h.names.map((name) => [name, {
     entries: { 0: { uid: 0, content: 'Original', custom: [1, 2] } },
@@ -200,7 +206,7 @@ test('bulk moves reuse the real queued folder writer and preserve entries, extra
   }]));
   const original = structuredClone(books);
   let queued = 0;
-  module.namespace.configureTest({
+  writer.configureTest({
     cache: h.cache,
     enqueueBookSave: async (name, operation) => {
       queued += 1;
@@ -216,7 +222,7 @@ test('bulk moves reuse the real queued folder writer and preserve entries, extra
     getSortFromMetadata: () => null,
   });
   h.selection.selectVisible('');
-  const result = await h.batch({ setBookFolder: module.namespace.setBookFolder }).submit();
+  const result = await h.batch({ setBookFolder: writer.setBookFolder }).submit();
   assert.equal(queued, 2);
   assert.deepEqual(new Set(result.moved), new Set(h.names));
   for (const name of h.names) {
@@ -225,6 +231,87 @@ test('bulk moves reuse the real queued folder writer and preserve entries, extra
     expected.metadata.folder = 'Target';
     assert.deepEqual(JSON.parse(JSON.stringify(books.get(name))), expected);
   }
+});
+
+test('queued moves recheck presence, primary ownership and the latest folder before writing', async () => {
+  const writer = await loadFolderWriter();
+  const h = harness(['A', 'B', 'C', 'D', 'E']);
+  h.selection.selectVisible('');
+  const hidden = new Set();
+  const loaded = [];
+  writer.configureTest({
+    cache: h.cache, getSortFromMetadata: () => null,
+    enqueueBookSave: async (name, operation) => {
+      if (name === 'A') hidden.add('A');
+      return operation();
+    },
+    loadWorldInfo: async name => {
+      loaded.push(name);
+      if (name === 'B') hidden.add('B');
+      if (name === 'C') h.names.splice(h.names.indexOf(name), 1);
+      return { entries: {}, metadata: { folder: name === 'D' ? 'target' : 'old' } };
+    },
+    saveWorldInfo: async (name, data) => h.writes.push([name, data.metadata.folder]),
+  });
+  const result = await h.batch({
+    setBookFolder: writer.setBookFolder, isPrimaryBookHidden: name => hidden.has(name),
+  }).submit();
+  assert.deepEqual(loaded, ['B', 'C', 'D', 'E']);
+  assert.deepEqual(result.skipped, ['A', 'B', 'C', 'D']);
+  assert.deepEqual(result.moved, ['E']);
+  assert.deepEqual(h.writes, [['E', 'Target']]);
+  assert.equal(h.refreshes, 1);
+  assert.equal(h.selection.selected.size, 0);
+});
+
+test('a draft or teardown during a queued load blocks all pending writes and the final refresh', async () => {
+  for (const cancel of [h => h.dispose(), h => h.setDirty(true)]) {
+    const writer = await loadFolderWriter();
+    const h = harness();
+    h.selection.selectVisible('');
+    const loading = deferred();
+    writer.configureTest({
+      cache: h.cache, getSortFromMetadata: () => null,
+      enqueueBookSave: (name, operation) => operation(),
+      loadWorldInfo: () => loading.promise,
+      saveWorldInfo: async name => h.writes.push(name),
+    });
+    const pending = h.batch({ setBookFolder: writer.setBookFolder }).submit();
+    await turn();
+    cancel(h);
+    loading.resolve({ entries: {}, metadata: {} });
+    const result = await pending;
+    assert.equal(result.blocked, true);
+    assert.deepEqual(h.writes, []);
+    assert.equal(h.refreshes, 0);
+    assert.deepEqual([...h.selection.selected], h.names);
+  }
+});
+
+test('a failed host write reconciles the optimistic cache inside the queue, malformed reads cannot erase entries', async () => {
+  const h = harness(['A', 'B']);
+  const actions = [];
+  const writer = await loadFolderWriter(async ([name]) => { actions.push('reload ' + name); });
+  h.selection.selectVisible('');
+  writer.configureTest({
+    cache: h.cache, getSortFromMetadata: () => null,
+    enqueueBookSave: async (name, operation) => {
+      actions.push('start ' + name);
+      const result = await operation();
+      actions.push('end ' + name);
+      return result;
+    },
+    loadWorldInfo: async name => name === 'A' ? { entries: { 1: { uid: 1 } } } : {},
+    saveWorldInfo: async name => {
+      actions.push('write ' + name);
+      throw new Error('Injected failure');
+    },
+  });
+  const result = await h.batch({ setBookFolder: writer.setBookFolder }).submit();
+  assert.deepEqual(actions, ['start A', 'write A', 'reload A', 'end A', 'start B', 'end B']);
+  assert.deepEqual(result.failed, ['A', 'B']);
+  assert.deepEqual([...h.selection.selected], ['A', 'B']);
+  assert.equal(h.refreshes, 1);
 });
 
 class Element {

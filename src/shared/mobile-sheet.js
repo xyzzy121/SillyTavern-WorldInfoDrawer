@@ -81,7 +81,9 @@ const followViewport = (dialog, signal) => {
 // Native modality keeps the underlying list inert, including when the host
 // drawer has a transform or its own stacking context. The transparent part of
 // the dialog is the tap target for the backdrop. A scroll never dismisses it.
-export const openMobileSheet = ({ owner, trigger, title, kind, build }) => {
+export const openMobileSheet = ({
+  owner, trigger, title, kind, build, adaptive = false, canDismiss = () => true,
+}) => {
   closeMobileSheet();
   closeContextMenu();
   closeOpenMultiselectDropdownMenus();
@@ -118,7 +120,8 @@ export const openMobileSheet = ({ owner, trigger, title, kind, build }) => {
     if (trigger.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
   };
 
-  const dismiss = mobileButton('', 'fa-xmark', 'stwid--sheet-close', close);
+  const requestClose = () => { if (canDismiss()) close(); };
+  const dismiss = mobileButton('', 'fa-xmark', 'stwid--sheet-close', requestClose);
   dismiss.setAttribute('aria-label', 'Close ' + title);
   dismiss.autofocus = true;
   header.append(heading, dismiss);
@@ -131,12 +134,12 @@ export const openMobileSheet = ({ owner, trigger, title, kind, build }) => {
   dialog.addEventListener('pointerdown', event => { backdrop = event.target === dialog; });
   dialog.addEventListener('pointercancel', () => { backdrop = false; });
   dialog.addEventListener('click', event => {
-    if (backdrop && event.target === dialog) close();
+    if (backdrop && event.target === dialog) requestClose();
     backdrop = false;
   });
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
-    close();
+    requestClose();
   });
   dialog.addEventListener('close', close);
   dialog.addEventListener('keydown', event => {
@@ -174,14 +177,14 @@ export const openMobileSheet = ({ owner, trigger, title, kind, build }) => {
     event.preventDefault();
     if (dialog.querySelector('.stwid--multiselect-dropdown__menu.stwid--state-active')) {
       closeOpenMultiselectDropdownMenus(null, dialog);
-    } else close();
+    } else requestClose();
   });
-  window.matchMedia(MOBILE_LAYOUT).addEventListener('change', close, { signal });
+  if (!adaptive) window.matchMedia(MOBILE_LAYOUT).addEventListener('change', close, { signal });
   followViewport(dialog, signal);
   try {
     // Assemble offscreen. The host watches inserted subtrees for keyboard
     // controls, so publish the grouped fields in one insertion.
-    build({ body, footer, close, borrow, signal });
+    build({ body, footer, close, borrow, signal, dismiss, dialog });
     for (const control of dialog.querySelectorAll('div.menu_button:not([role])')) {
       control.setAttribute('role', 'button');
       if (!control.hasAttribute('tabindex')) control.tabIndex = 0;

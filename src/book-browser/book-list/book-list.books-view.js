@@ -37,6 +37,7 @@ const createBooksViewSlice = ({
   const windows = createEntryWindows({ runtime, listPanelState, getBookSortChoice });
   let demandGeneration = 0;
   const needsRows = (name, world) => {
+    if (runtime.bookSelection) return false;
     if (runtime.dom.books.stwidDragEntryBook === name) return true;
     const root = world.dom?.root;
     if (!root) return false;

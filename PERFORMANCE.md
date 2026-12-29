@@ -1,5 +1,133 @@
 # Performance and responsiveness validation
 
+## December 29, 2026 — moving lorebooks to a folder
+
+The comparison used `ee84634` and the updated Drawer on a disposable
+SillyTavern 1.20.1 loopback host with Hide Primary Lorebooks `e276599`.
+Chromium 156 ran at 1440 × 1000 on desktop and at 390 × 844 with touch
+emulation and 2× CPU slowdown. The browser test suite was stopped
+during these measurements. Each trial started in a fresh context.
+The host served synthetic books. The benchmarks supplied the same
+settings and character data to each complete extension build.
+
+Each library had 4,000 entries. The single book had no primary link.
+In the other two libraries, one book in four was primary and hidden,
+leaving 375 of 500 or 750 of 1,000 books eligible. The multi-book fixtures
+used groups of ten. Each combination had one warmup and six measured
+rounds per build, alternating the order of the two builds.
+
+### Browsing before selection
+
+Times are medians in milliseconds, `ee84634` → updated Drawer.
+Startup runs from extension evaluation through the first refresh. It
+includes reading and processing the books. Warm refresh reuses the
+host cache. Search includes debounce and matches entry keywords.
+Interactive timings include two animation frames after completion.
+
+| Profile and books × entries | Startup | Warm refresh | Search | Expand | Scroll |
+|---|---:|---:|---:|---:|---:|
+| Desktop 1 × 4,000 | 129 → 131 | 67 → 61 | 167 → 183 | 80 → 81 | 167 → 166 |
+| Mobile 1 × 4,000 | 257 → 258 | 98 → 96 | 182 → 175 | 80 → 80 | 167 → 167 |
+| Desktop 500 × 8 | 1115 → 1076 | 173 → 201 | 173 → 183 | 264 → 266 | 292 → 299 |
+| Mobile 500 × 8 | 1653 → 2185 | 360 → 365 | 183 → 183 | 312 → 319 | 450 → 467 |
+| Desktop 1,000 × 4 | 1813 → 1817 | 304 → 301 | 190 → 191 | 566 → 597 | 473 → 511 |
+| Mobile 1,000 × 4 | 2778 → 2817 | 640 → 640 | 233 → 216 | 755 → 751 | 800 → 788 |
+
+Each build made 18,012 initial book reads across its 36 measured trials,
+one per book per trial. The rest of the paired series made no further
+book reads or writes. Both builds loaded 89 extension files before browsing.
+The three new modules loaded on the first request to select books. All 144 sampled
+scroll stops per build had a visible row, with at most 53 entry rows mounted.
+Scroll measures four successive jumps through the expanded list and
+waits for the last entry.
+
+### Checking the mobile startup result
+
+The 500-book mobile startup time increased from 1,653 to 2,185 ms in the
+paired series. The read phase accounted for most of the difference
+(1,345 → 1,843 ms). The median input p95 rose from 98 to 214 ms.
+Two repeats reversed which build started the alternating sequence.
+
+| Mobile series | Rounds per build | Startup | Warm refresh | Startup input p95 |
+|---|---:|---:|---:|---:|
+| 500 books, startup and refresh | 8 | 1667 → 1689 | 372 → 369 | 93 → 109 |
+| 500 books, full workflow | 6 | 1730 → 1660 | 363 → 371 | 122 → 98 |
+| 1,000 books, startup and refresh | 8 | 2890 → 2863 | 644 → 639 | 169 → 213 |
+
+Neither repeat reproduced the 500-book slowdown. The results also vary
+when timed from page navigation. With 1,000 books the medians from
+navigation to first refresh were 5,012 → 5,685 ms in the main run and
+5,665 → 5,108 ms in the repeat. These results do not establish a consistent
+startup improvement or regression.
+
+### Selecting and reviewing books
+
+These medians are in milliseconds on the updated build. Start opens the
+Folders tab or Tools and starts selection, including the first load of
+the controls. Range selects 100 matching books across collapsed folders
+using Shift-click or Range. Select all adds the remaining matches.
+Review opens the list of selected books and their source folders.
+The last two columns measure a separate stress case. All eligible
+books start expanded. The Drawer releases entry rows when selection
+begins and restores the visible entries on exit.
+
+| Profile and eligible books | Start | Range | Select all | Open picker | Review | Start expanded | Restore |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Desktop 1 | 65 | — | 33 | 33 | 50 | 49 | 67 |
+| Mobile 1 | 118 | — | 34 | 42 | 51 | 99 | 84 |
+| Desktop 375 | 88 | 33 | 33 | 34 | 51 | 113 | 218 |
+| Mobile 375 | 156 | 50 | 44 | 62 | 84 | 372 | 324 |
+| Desktop 750 | 93 | 33 | 49 | 49 | 92 | 207 | 411 |
+| Mobile 750 | 225 | 67 | 66 | 83 | 151 | 765 | 681 |
+
+The largest library had 750 eligible books. Selecting the first book took
+33 ms on desktop and 34 ms on the emulated phone. The single-book case
+clears that check before timing Select all and has no range. Review renders
+the selected names only when expanded. The restored list mounted at most
+37 entry rows across the measured profiles.
+
+Switching modes with every book expanded can still interrupt input. In the
+largest mobile case the median input p95 was 69 ms when entering selection
+with the folders collapsed and 284 ms when entering with all books expanded.
+Restoring that expanded list had a median input p95 of 334 ms.
+
+### Saving the selected books
+
+Separate trials used the 1,000-book library with 750 eligible books and
+all folders open. Each profile had one warmup and five measured rounds.
+Each round started with freshly seeded data and moved three disjoint sets
+of 10, 100 and 500 books into three new folders. Times start at confirmation
+and include the final refresh and two frames. The write phase ends at the
+last edit response. The test read every moved book back from the server
+after timing, checking folder and entry count.
+
+All times below are in milliseconds.
+
+| Profile | Books moved | Total time | Write phase | Longest task | Input p95 |
+|---|---:|---:|---:|---:|---:|
+| Desktop | 10 | 931 | 404 | 133 | 112 |
+| Mobile | 10 | 1884 | 743 | 374 | 232 |
+| Desktop | 100 | 3194 | 2736 | 105 | 58 |
+| Mobile | 100 | 6114 | 5256 | 281 | 71 |
+| Desktop | 500 | 13874 | 13553 | 129 | 37 |
+| Mobile | 500 | 25110 | 24114 | 162 | 76 |
+
+All 6,100 measured writes were verified. Each batch issued exactly one
+edit per moved book, no extra book reads and one list refresh. Saving is
+sequential. In the 500-book mobile case the last edit returned after
+24.1 seconds of the 25.1 second total. Progress stays visible during the
+batch. The user's connection and the size of each book can substantially
+change those times.
+
+The [CSV file](tests/mobile/book-move-timings.csv) also gives ranges,
+the number of runs with input samples, reads, writes and refresh counts.
+Each task figure is the median of the longest browser task overlapping
+that step in each run, with zero for a run with no reported long task.
+A trusted F18 key was sent every 80 ms. Input p95 is the median of the
+per-run 95th percentile delays between the event timestamp and dispatch.
+A blank means no input was sampled. These are local measurements.
+Network latency and device performance will affect timings elsewhere.
+
 ## December 28, 2026 — mobile Drawer and Entry Manager
 
 The control was World Info Drawer `72470e4`, with virtualization enabled.

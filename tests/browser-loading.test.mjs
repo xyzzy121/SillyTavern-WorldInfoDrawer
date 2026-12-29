@@ -310,6 +310,7 @@ async function makeBrowser() {
   let searches = 0;
   const noop = () => {};
   const { initBookBrowser } = await loadBrowserModule('../src/book-browser/book-browser.js', {
+    'book-reload.js': { reloadBooksFromDisk: noop },
     'context-menu.js': { closeContextMenu: noop },
     'sort-helpers.js': { cloneMetadata: structuredClone },
     'entry-navigation.js': { beginEntryNavigation: () => ({ isCurrent: () => true }) },

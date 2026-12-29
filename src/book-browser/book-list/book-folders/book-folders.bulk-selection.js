@@ -1,7 +1,7 @@
 import { getFolderFromMetadata } from './book-folders.lorebook-folders.js';
 
-const sameFolder = (left, right) =>
-  typeof left === 'string' && left.toLowerCase() === right.toLowerCase();
+export const sameFolder = (left, right) =>
+  typeof left === 'string' && typeof right === 'string' && left.toLowerCase() === right.toLowerCase();
 
 // Names are identities, never normalized or used as selectors/HTML.
 export function createFolderBookSelection({ folderName, getWorldNames, cache, isPrimaryBookHidden }) {
@@ -26,6 +26,7 @@ export function createFolderBookSelection({ folderName, getWorldNames, cache, is
   return {
     entries,
     selected,
+    discard: name => selected.delete(name),
     select,
     removeHiddenSelections() {
       for (const name of selected) {
@@ -43,9 +44,20 @@ export function createFolderBookSelection({ folderName, getWorldNames, cache, is
 
 export function createFolderAssignmentBatch({
   folderName, selection, getWorldNames, cache, setBookFolder, refreshList, isPrimaryBookHidden,
-  isDirtyCheck = () => false, isCurrent = () => true,
+  isDirtyCheck = () => false, isCurrent = () => true, onProgress,
 }) {
   let busy = false;
+  // Also run this guard inside the book's save queue. A previous write or
+  // a slow load can give a different character time to become active.
+  const check = (name, metadata, live) => {
+    if (!isCurrent() || isDirtyCheck()) return 'blocked';
+    if (!selection.selected.has(name) || isPrimaryBookHidden?.(name) ||
+        !(live ? live.has(name) : getWorldNames().includes(name)) ||
+        sameFolder(getFolderFromMetadata(metadata), folderName)) {
+      return 'skipped';
+    }
+    return null;
+  };
   return {
     get busy() { return busy; },
     async submit() {
@@ -59,30 +71,41 @@ export function createFolderAssignmentBatch({
       busy = true;
       let attempted = false;
       try {
-        const selectedNames = [...selection.selected];
-        for (let i = 0; i < selectedNames.length; i++) {
-          if (!isCurrent()) break;
-          if (isDirtyCheck()) {
+        const selectedNames = [];
+        const live = new Set(getWorldNames());
+        for (const name of selection.selected) {
+          if (check(name, cache[name]?.metadata, live) === 'skipped') {
+            selection.discard(name);
+            result.skipped.push(name);
+          } else selectedNames.push(name);
+        }
+        for (const [index, name] of selectedNames.entries()) {
+          const guard = (metadata) => check(name, metadata);
+          const reason = guard(cache[name]?.metadata);
+          if (reason === 'blocked') {
             result.blocked = true;
             break;
           }
-          const name = selectedNames[i];
-          const existing = new Set(getWorldNames());
-          // An earlier save can yield while a character is relinked or the picker
-          // drops a newly hidden selection. Never submit that stale choice.
-          if (!selection.selected.has(name) || isPrimaryBookHidden?.(name) || !existing.has(name) ||
-              (Object.hasOwn(cache, name) && sameFolder(getFolderFromMetadata(cache[name]?.metadata), folderName))) {
-            selection.selected.delete(name);
+          if (reason === 'skipped') {
+            selection.discard(name);
             result.skipped.push(name);
             continue;
           }
+          onProgress?.(index + 1, selectedNames.length);
           attempted = true;
           try {
-            const saved = await setBookFolder(name, folderName);
-            if (saved === false || saved?.ok === false) {
+            const saved = await setBookFolder(name, folderName, { guard });
+            if (saved?.error === 'blocked') {
+              result.blocked = true;
+              break;
+            }
+            if (saved?.error === 'skipped') {
+              selection.discard(name);
+              result.skipped.push(name);
+            } else if (saved === false || saved?.ok === false) {
               result.failed.push(name);
             } else {
-              selection.selected.delete(name);
+              selection.discard(name);
               result.moved.push(name);
             }
           } catch (error) {

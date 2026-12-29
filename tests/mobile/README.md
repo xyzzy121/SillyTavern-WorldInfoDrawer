@@ -1,5 +1,32 @@
 # Mobile browser regression tests
 
+## Moving books on desktop and mobile
+
+In this example, the user checks two books in Geography, adds *Coastal
+trade routes*, then checks the collapsed Inland Sea folder. That selects
+four books. *Ferry schedules* already belongs to Inland Sea, so the
+confirmation offers to move three. The last screen shows a simulated
+connection failure. Retrying saves only *Bellhaven Gazetteer*.
+
+| Task | Desktop, 1440 × 1000 | Phone, 390 × 844 |
+| --- | --- | --- |
+| Start selection | [Folders tab](screenshots/books-desktop-start.png) | [Tools sheet](screenshots/books-mobile-start.png) |
+| Check books and folders | [Mixed folder and checked books](screenshots/books-desktop-select.png) | [Range and selection bar](screenshots/books-mobile-select.png) |
+| Choose a destination | [Folder dialog](screenshots/books-desktop-folder.png) | [Folder sheet](screenshots/books-mobile-folder.png) |
+| Review current folders | [Four selected, three to move](screenshots/books-desktop-review.png) | [Expanded review](screenshots/books-mobile-review.png) |
+| Retry one failure | [Remaining selection](screenshots/books-desktop-retry.png) | [Retry selected](screenshots/books-mobile-retry.png) |
+
+The screenshots show Chromium with synthetic data. The
+[folder move timings](book-move-timings.csv) cover selection, review,
+restoring expanded books and saving on a separate loopback host.
+See the [method and results](../../PERFORMANCE.md#selecting-and-reviewing-books).
+The CSV uses `paired` for the main comparison and `saves` for timed
+writes in the `series` column. The two repeat series, `warmReverse` and
+`workflowReverse`, reverse which build goes first. The `visibility`
+column distinguishes `paired` with no primary links from `mixed` with
+one in four books hidden. Times are in milliseconds. Read, write and
+refresh counts are totals for the measured rounds.
+
 ## The same book before and after
 
 These screenshots show a synthetic lorebook in Chromium at 390 × 844 CSS
@@ -81,6 +108,28 @@ and keyboard interaction, run
 npm test -- performance-regressions.spec.mjs --project=chromium-390x844 --project=webkit-390x844 --grep 'manager first interaction'
 ```
 
+### Moving multiple books
+
+Run the 15 book move cases in both engines across all seven touch sizes
+and the dedicated 1440 × 1000 desktop projects. The desktop projects
+use mouse and keyboard input and run only this file.
+
+```powershell
+npm test -- book-moves.spec.mjs
+```
+
+These 240 cases include selection from the Folders tab, Tools and a book
+menu, range selection across a collapsed folder, entry search, visibility,
+rotation, enlarged text and the 1,000/1,001 breakpoint. One case runs
+without the companion or any existing folders. The other checks cover
+inline creation, duplicate names, refused storage, a removed destination, active
+entry selection, drafts, queued saves and retry after a failed write.
+The tests read the server payloads after moving and count writes. Install
+Hide Primary Lorebooks for the two cases per project that change primary
+ownership while reviewing or saving. Without it those cases are skipped.
+
+### Menus and layout
+
 The context-menu and upstream compatibility cases cover native three-dot and
 collapse buttons, scrollable popup placement, enlarged text and rotation,
 keyboard focus, backdrop/refresh/close cleanup, optional integration contracts,
@@ -123,14 +172,16 @@ npm test -- primary-lorebooks.spec.mjs --project=chromium-390x844 --project=webk
 node ./verify-primary-assignments.mjs
 ```
 
-These ten browser cases bring the complete suite to 406. They exercise
+These ten browser cases bring the complete suite to 646. They exercise
 the shared checkbox, its fallback location, primary book changes while
 choosing a destination, native assignment menus, direct entry navigation, folder counts
 and the books actually saved by a folder bulk edit. They also disable and
 reactivate the companion within a page and verify the default after reload.
 
 The separate persistence check requires the Mobile QA fixtures. It creates
-two lorebooks, three characters and chat data, changes the synthetic persona's
-lorebook, checks server data and reopens all four assignment menus after a
-reload. It restores the persona setting and leaves the created test data in
-the disposable profile. Run it separately from all other tests on that profile.
+two lorebooks, three characters and chat data and changes the synthetic
+persona's lorebook. It reveals the two primary books, moves them into a new
+folder and checks their assignments on the server before and after the move.
+It reopens all four assignment menus after a reload. It restores the persona
+setting and leaves the created test data in the disposable profile. Run it
+separately from all other tests on that profile.
