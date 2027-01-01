@@ -5252,38 +5252,111 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
 }
 
 body.stwid-- #WorldInfo > .stwid--import-bar:not([hidden]) {
+  /* Let the list below scroll. Shrinking this flex item to make room for
+     all the book rows hides the meter and buttons inside a clipped strip. */
+  flex: none;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--stwid-gap-s);
-  padding: var(--stwid-gap-m);
+  gap: var(--stwid-gap-m) 1em;
+  padding: var(--stwid-gap-m) 0.75em;
   border-bottom: 1px solid var(--SmartThemeBorderColor);
   background: var(--stwid-state-selected-bg);
   overflow-wrap: anywhere;
 }
 
 .stwid--import-info {
-  flex: 1 1 12em;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--stwid-gap-s) var(--stwid-gap-m);
+  flex: 1 1 18em;
   min-width: 0;
-  text-wrap: balance;
+  font-variant-numeric: tabular-nums;
 }
 
-.stwid--import-info span {
-  display: inline-block;
+.stwid--import-info [role="status"] {
+  font-size: 0.93em;
+}
+
+.stwid--import-info:has(progress:not([hidden])) {
+  justify-content: space-between;
+}
+
+.stwid--import-info:has(progress[hidden]) [role="status"] {
+  /* Paint separators only in the gaps, never at the start of a new line. */
+  --separator-space: 0.8em;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--separator-space);
+  overflow: clip;
+}
+
+.stwid--import-info [role="status"] > span {
+  position: relative;
+}
+
+.stwid--import-info span > span {
+  position: absolute;
+  inset-inline-end: 100%;
+  width: var(--separator-space);
+  text-align: center;
+}
+
+.stwid--import-actions,
+.stwid--import-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--stwid-gap-s);
+  min-width: 0;
 }
 
 .stwid--import-actions {
-  display: flex;
   flex-wrap: wrap;
-  gap: var(--stwid-gap-s);
+}
+
+.stwid--import-controls small {
+  line-height: 1.3;
+  margin-inline-end: auto;
 }
 
 .stwid--import-bar progress {
+  /* Keep native progress semantics with a consistent painted track. */
+  --stwid-progress-fill: var(--SmartThemeQuoteColor);
+  appearance: none;
   display: block;
+  flex: 0 0 100%;
   width: 100%;
-  height: 0.5em;
-  margin-top: var(--stwid-gap-xs);
-  accent-color: var(--SmartThemeQuoteColor);
+  height: 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--SmartThemeBodyColor) 18%, transparent);
+}
+
+.stwid--import-bar progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.stwid--import-bar progress::-webkit-progress-value {
+  background: var(--stwid-progress-fill);
+}
+
+.stwid--import-bar progress::-moz-progress-bar {
+  background: var(--stwid-progress-fill);
+}
+
+@media (forced-colors: active) {
+  .stwid--import-bar progress {
+    /* Use the system palette without letting the browser flatten both colors. */
+    forced-color-adjust: none;
+    --stwid-progress-fill: CanvasText;
+    background: Canvas;
+    border: 1px solid CanvasText;
+    height: 8px;
+  }
 }
 
 .stwid--import-bar .stwid--touch-button {
@@ -5329,14 +5402,16 @@ body.stwid-- #WorldInfo > .stwid--import-bar:not([hidden]) {
 
 @media (max-width: 1000px) {
   body.stwid-- #WorldInfo > .stwid--import-bar:not([hidden]) {
-    max-height: 40dvh;
+    /* Leave room for wrapped results and 44px buttons above the keyboard. */
+    max-height: 60%;
+    row-gap: min(var(--stwid-gap-m), 1.5dvh);
+    padding-block: min(var(--stwid-gap-m), 1.5dvh);
     overflow-y: auto;
   }
 
-  .stwid--import-actions,
-  .stwid--import-bar .stwid--touch-button {
-    flex: 1 1 auto;
-    min-height: 44px;
+  .stwid--import-controls .stwid--import-cancel {
+    flex: none;
+    max-width: 65%;
   }
 
   dialog.popup:has(.stwid--import-prompt) .popup-controls {
@@ -5345,6 +5420,25 @@ body.stwid-- #WorldInfo > .stwid--import-bar:not([hidden]) {
 
   dialog.popup:has(.stwid--import-prompt) .popup-controls .menu_button {
     min-height: 44px;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 640px) {
+  .stwid--import-info,
+  .stwid--import-controls,
+  .stwid--import-actions {
+    flex: 1 1 100%;
+  }
+
+  .stwid--import-info:has(progress[hidden]) [role="status"] {
+    flex-basis: 100%;
+  }
+
+  .stwid--import-actions .stwid--touch-button {
+    flex: 1 0 auto;
+    max-width: 100%;
+    overflow-wrap: normal;
     white-space: normal;
   }
 }

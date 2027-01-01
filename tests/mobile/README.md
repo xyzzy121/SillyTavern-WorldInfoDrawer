@@ -2,15 +2,16 @@
 
 ## Importing books on a phone
 
-The user selects four SillyTavern lorebooks. Two already exist. While the
-first prompt is open, one new book uploads and a simulated server error
-interrupts the other. The user replaces *Coastal Trade Routes*, skips
-*Coastal Atlas* and retries *Coastal Towns*. The three other files are
-untouched by the retry.
+The user selects four SillyTavern lorebooks. The bar reaches halfway when
+*Coastal Wildlife* uploads and a simulated server error interrupts *Coastal
+Towns*. Two existing books need a decision. The user skips *Coastal Atlas*,
+replaces *Coastal Trade Routes* and retries only *Coastal Towns*.
 
-| First replacement | Summary | Review |
-| --- | --- | --- |
-| ![Two files finished while the first prompt is open](screenshots/import-replace.png) | ![Per-status counts and three actions](screenshots/import-summary.png) | ![File results with a retry for Coastal Towns](screenshots/import-results.png) |
+| Upload progress | First replacement |
+| --- | --- |
+| ![Half-filled bar above the book list with Cancel remaining](screenshots/import-progress.png) | ![Two books need a decision](screenshots/import-replace.png) |
+| **Summary** | **Review** |
+| ![Final counts and all three actions](screenshots/import-summary.png) | ![File results with a retry for Coastal Towns](screenshots/import-results.png) |
 
 These screenshots use synthetic data in Chromium at 390 × 844 CSS pixels.
 See the [import checks](#importing-multiple-books) to reproduce the workflow.
@@ -130,6 +131,19 @@ Run [the import cases](book-imports.spec.mjs) against the isolated host.
 ```powershell
 npm test -- book-imports.spec.mjs
 ```
+
+To check the progress bar across all touch and desktop projects, run
+
+```powershell
+npm test -- book-imports.spec.mjs --grep 'partial progress|progress bar can cancel'
+```
+
+The rendering test pauses a five-file import after two files finish and
+checks the pixels on either side of the 40% mark. Chromium repeats this
+check with forced colors enabled. The test then enlarges the Drawer text
+to 22 pixels, replaces one book and skips another. With all four result
+counts visible, it checks that the buttons fit before a tap can scroll
+them into view. It then retries the failed upload and dismisses the summary.
 
 To run the six projects used for [import validation](../../VALIDATION.md), use
 

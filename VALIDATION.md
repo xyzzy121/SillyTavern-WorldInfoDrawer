@@ -1,5 +1,33 @@
 # WorldInfoDrawer validation
 
+## January 1, 2027 — compact import bar
+
+In a populated Drawer at 320 × 568, the book list squeezed the upload bar
+until 34 pixels of its contents were outside the visible area in Chromium
+and 40 in WebKit. In landscape at 844 × 390 the meter itself was below the
+visible area. The bar now keeps its height while the list scrolls.
+
+The [rendering check](tests/mobile/README.md#importing-multiple-books)
+pauses a real import at two of five files. It samples the painted meter
+at 38% and 42% to verify the fill ends at 40%. It also checks the controls
+before any interaction can scroll them into view, including all three
+result buttons with 22-pixel text and four different outcomes.
+
+The progress and cancellation scenarios passed on seven touch layouts and
+one desktop layout in each of Chromium and WebKit, for 32 distinct checks.
+The 320 × 568 and 844 × 390 layouts had zero overflow in both engines.
+The [phone walkthrough](tests/mobile/README.md#importing-books-on-a-phone)
+shows the meter, a pending decision, the summary and the per-file review.
+In a separate check at 390 × 420 the summary fit even with 24-pixel text.
+
+Chromium's forced-colors emulation exposed a blank meter despite the
+correct count. The bar now uses the system foreground for both the fill
+and outline against the system background in this mode. The pixel check
+passed again in all eight Chromium layouts with both normal and forced
+colors, and in three WebKit layouts with normal colors. All 276 Node
+tests passed. These checks used emulated mobile viewports and synthetic
+data, with no physical phone or live library involved.
+
 ## January 1, 2027 — importing several lorebooks
 
 The [import walkthrough](tests/mobile/README.md#importing-books-on-a-phone)

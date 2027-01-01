@@ -11,6 +11,31 @@ const bar = page => page.locator('.stwid--import-bar');
 const prompt = page => page.locator('dialog[open]').filter({ has: page.locator('.stwid--import-prompt') });
 const file = (name, data) => ({ name: name + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
 const press = locator => test.info().project.use.hasTouch ? locator.tap() : locator.click();
+
+async function expectBarFits(page, labels) {
+  const panel = bar(page);
+  await expect(panel).toBeInViewport({ ratio: 0.99 });
+  // A button can be "visible" but clipped by a nested scroll area. Check it
+  // before clicking or taking a locator screenshot, which would scroll it in.
+  const overflow = await panel.evaluate(el => Math.max(
+    el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth,
+  ));
+  expect(overflow).toBeLessThanOrEqual(1);
+  for (const name of labels) {
+    const button = panel.getByRole('button', { name, exact: true });
+    await expect(button).toBeInViewport({ ratio: 0.99 });
+    if (test.info().project.use.hasTouch) expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    if (name === 'Review' || name === 'Dismiss') {
+      const lines = await button.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      });
+      expect(lines, name + ' should not break mid-word').toBe(1);
+    }
+  }
+}
+
 const pick = async (page, intoFolder = false) => {
   let action;
   if (intoFolder) {
@@ -291,14 +316,94 @@ test('the progress bar can cancel queued files during parallel uploads', async (
     // All four requests must start before any response reaches the browser.
     await expect.poll(() => active).toBe(4);
     await expect(bar(page).getByRole('progressbar')).toHaveAttribute('max', '7');
-    expect(await bar(page).evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await expectBarFits(page, ['Cancel remaining']);
     await press(bar(page).getByText('Cancel remaining'));
     await expect(bar(page)).toContainText('Finishing uploads');
   } finally {
     release.resolve();
   }
   await expect(bar(page)).toContainText('4 imported · 3 cancelled');
+  await expectBarFits(page, ['Dismiss', 'Review']);
   expect(active).toBe(4);
+});
+
+async function expectPaintedProgress(page, meter, fraction) {
+  // Inspect the rendered pixels, since a native progress control can have
+  // a correct value but an invisible or incorrectly sized fill.
+  const png = await meter.screenshot({ animations: 'disabled' });
+  const [fill, before, after, track] = await page.evaluate(async ({ src, fraction }) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    return [0.15, fraction - 0.02, fraction + 0.02, 0.85].map(x =>
+      Array.from(ctx.getImageData(Math.floor(x * image.width), Math.floor(image.height / 2), 1, 1).data));
+  }, { src: 'data:image/png;base64,' + png.toString('base64'), fraction });
+  expect(fill).not.toEqual(track);
+  expect(before).toEqual(fill);
+  expect(after).toEqual(track);
+}
+
+test('partial progress is painted at the correct width and the results fit at large text sizes', async ({ page, browserName }) => {
+  const incoming = await updated(page, 'Partial progress');
+  const release = Promise.withResolvers();
+  // Hold the two replacement decisions until after inspecting the meter.
+  const originals = [MAIN_BOOK, other];
+  await page.route('**/api/worldinfo/get', async route => {
+    if (originals.includes(route.request().postDataJSON().name)) await release.promise;
+    await route.continue();
+  });
+  let sent = 0;
+  await page.route('**/api/worldinfo/import', async route => {
+    const number = ++sent;
+    if (number > 2) await release.promise;
+    // A missing receipt leaves a retryable item in the summary.
+    if (number === 3) return route.fulfill({ json: {} });
+    await route.continue();
+  });
+  const chooser = await pick(page);
+  const names = [unique(page), unique(page), unique(page), ...originals];
+  await chooser.setFiles(names.map(name => file(name, incoming)));
+  const meter = bar(page).getByRole('progressbar', { name: 'Lorebook import progress' });
+  try {
+    await expect(meter).toHaveAttribute('aria-valuetext', '2 of 5 finished');
+    await expect(meter).toHaveJSProperty('position', 0.4);
+    await expectBarFits(page, ['Cancel remaining']);
+    await expect(meter).toBeInViewport({ ratio: 0.99 });
+    const bounds = await meter.boundingBox();
+    expect(bounds.height).toBeGreaterThanOrEqual(5);
+    if (page.viewportSize().width <= 640) {
+      expect(bounds.width).toBeGreaterThan((await bar(page).boundingBox()).width * 0.85);
+    }
+    await expectPaintedProgress(page, meter, 0.4);
+    if (browserName === 'chromium') {
+      await page.emulateMedia({ forcedColors: 'active' });
+      await expectPaintedProgress(page, meter, 0.4);
+      await page.emulateMedia({ forcedColors: 'none' });
+    }
+    await page.locator('#WorldInfo').evaluate(root => { root.style.fontSize = '22px'; });
+    await expectBarFits(page, ['Cancel remaining']);
+    await expect(meter).toBeInViewport({ ratio: 0.99 });
+  } finally {
+    release.resolve();
+  }
+  await expect(bar(page)).toContainText('2 books need a decision');
+  const first = await prompt(page).locator('strong').innerText();
+  await answer(page, 'Replace');
+  await expect(prompt(page).locator('strong')).toHaveText(originals.find(name => name !== first));
+  await answer(page, 'Skip');
+  await expect(bar(page)).toContainText('2 imported · 1 replaced · 1 skipped · 1 failed');
+  await expect(meter).toBeHidden();
+  await expectBarFits(page, ['Dismiss', 'Review', 'Retry failed']);
+  await press(bar(page).getByText('Retry failed'));
+  await expect(bar(page)).toContainText('3 imported · 1 replaced · 1 skipped');
+  await expectBarFits(page, ['Dismiss', 'Review']);
+  await press(bar(page).getByText('Dismiss'));
+  await expect(bar(page)).toBeHidden();
 });
 
 test('a new import replaces failed results without another dialog, and one native file works alone', async ({ page }) => {

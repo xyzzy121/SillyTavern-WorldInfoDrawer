@@ -68,11 +68,13 @@ function createStatusBar(body, retry, dismiss, cancel) {
   bar.className = 'stwid--import-bar';
   const meter = element('progress');
   meter.setAttribute('aria-label', 'Lorebook import progress');
+  const title = element('strong');
   const message = element('div');
   message.setAttribute('role', 'status');
+  message.setAttribute('aria-atomic', 'true');
   const info = element('div');
   info.className = 'stwid--import-info';
-  info.append(message, meter);
+  info.append(title, message, meter);
   let items = [];
   const review = mobileButton('Review', '', 'stwid--import-review', () => {
     openMobileSheet({
@@ -97,10 +99,14 @@ function createStatusBar(body, retry, dismiss, cancel) {
   const again = mobileButton('Retry failed', '', 'stwid--import-retry', retry);
   const done = mobileButton('Dismiss', '', 'stwid--import-dismiss', dismiss);
   const stop = mobileButton('Cancel remaining', '', 'stwid--import-cancel', cancel);
+  const note = element('small');
+  const controls = element('div');
+  controls.className = 'stwid--import-controls';
+  controls.append(note, stop);
   const actions = element('div');
   actions.className = 'stwid--import-actions';
-  actions.append(review, again, done);
-  bar.append(info, stop, actions);
+  actions.append(done, review, again);
+  bar.append(info, controls, actions);
   bar.hidden = true;
   body.before(bar);
   return {
@@ -114,24 +120,30 @@ function createStatusBar(body, retry, dismiss, cancel) {
       items = batch.items;
       const count = status => items.filter(item => item.status === status).length;
       const finished = items.length - count('pending');
-      meter.max = items.length;
-      meter.value = finished;
       meter.hidden = !batch.busy;
-      stop.hidden = !batch.busy || items.length === 1;
-      stop.disabled = batch.cancelled;
+      controls.hidden = !batch.busy || batch.cancelled || items.length === 1;
       actions.hidden = batch.busy;
       again.hidden = batch.busy || !items.some(item => item.retryable);
       if (batch.busy) {
-        const action = batch.cancelled ? 'Finishing uploads' : 'Importing';
-        const waiting = batch.waiting ? ' · ' + batch.waiting + ' waiting' : '';
-        message.textContent = action + ' · ' + finished + ' of ' + items.length + waiting;
+        title.textContent = batch.cancelled ? 'Finishing uploads' :
+          items.length === 1 ? 'Importing lorebook' : 'Importing lorebooks';
+        message.textContent = finished + ' of ' + items.length + ' finished';
+        meter.max = items.length;
+        meter.value = finished;
+        meter.setAttribute('aria-valuetext', message.textContent);
+        note.textContent = batch.waiting
+          ? batch.waiting + (batch.waiting === 1 ? ' book needs a decision' : ' books need a decision')
+          : 'Uploads continue in chat.';
       } else {
+        title.textContent = count('cancelled') ? 'Import cancelled' :
+          count('failed') === items.length ? 'Import failed' : 'Import complete';
         message.replaceChildren();
         for (const status of ['imported', 'replaced', 'skipped', 'cancelled', 'failed']) {
           const total = count(status);
           if (!total) continue;
-          if (message.childNodes.length) message.append(' · ');
-          message.append(element('span', total + ' ' + status));
+          const counter = element('span', total + ' ' + status);
+          if (message.childNodes.length) counter.prepend(element('span', ' · '));
+          message.append(counter);
         }
       }
     },
