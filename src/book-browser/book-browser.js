@@ -47,7 +47,6 @@ const BOOKS_CONTAINER_CLASS = 'stwid--books';
 const MAX_LIST_REFRESH_WAITS = 5;
 
 const CORE_UI_SELECTORS = Object.freeze({
-  importFileInput: '#world_import_file',
   worldInfoSelect: '#world_info',
 });
 
@@ -195,6 +194,7 @@ const ensureEntryVisible = async (name, uid, isCurrent = () => true) => {
 };
 
 const openEntry = async (name, uid) => {
+  if (state.bookImport?.writing.has(name)) return false;
   const book = state.cache[name];
   if (uid == null || !book?.entries?.[uid] || state.isDirtyCheck?.()) return false;
   if (state.bookSelection?.saving) return false;
@@ -750,6 +750,24 @@ const updateFolderActiveToggles = () => {
   if (!refreshWorkerPromise) void updateEntryDemand().catch(reportRowRenderError);
 };
 
+// An import can change the folder without changing library membership.
+// Keep the mounted rows and the current editor instead of reloading the Drawer.
+const placeImportedBook = name => {
+  const book = state.cache[name];
+  const root = book?.dom?.root;
+  if (!root || !state.Settings.instance.featureFolderGrouping) return;
+  const folder = getFolderFromMetadata(book.metadata);
+  if (!folder) return;
+  const parent = foldersViewSlice.ensureFolderDom(folder).books;
+  if (root.parentElement === parent) return;
+  const before = Array.from(parent.children).find(row => {
+    const title = row.querySelector('.stwid--head > .stwid--title')?.textContent;
+    return title && title.toLowerCase().localeCompare(name.toLowerCase()) > 0;
+  });
+  parent.insertBefore(root, before ?? null);
+  foldersViewSlice.updateFolderVisibility({ isBookDomFilteredOut });
+};
+
 // Load the controls on the first explicit request. Normal browsing doesn't
 // allocate book selection controls or subscribe to any extra row events.
 const startBookSelection = async (initialName) => {
@@ -789,6 +807,7 @@ const setupBooks = (list) => {
 };
 
 const teardownListPanel = () => {
+  state.bookImport?.dispose();
   cancelPendingReveal();
   state.bookSelection?.end({ restore: false, dispose: true });
   closeContextMenu();
@@ -852,7 +871,6 @@ const createFilterBarSliceConfig = () => ({
 const createBookMenuSliceConfig = () => ({
   listPanelState,
   runtime: state,
-  coreUiSelectors: CORE_UI_SELECTORS,
   coreUiActionSelectors: CORE_UI_ACTION_SELECTORS,
   folderDeps: {
     getFolderFromMetadata,
@@ -926,6 +944,8 @@ const getListPanelApi = () => ({
   hasExpandedBooks,
   hasExpandedFolders,
   openFolderImportDialog: () => bookMenuSlice?.openFolderImportDialog(),
+  openImportDialog: () => state.bookImport.open(),
+  placeImportedBook,
   refreshList,
   refreshSearchFilter,
   invalidateSearchFilter,
@@ -970,7 +990,6 @@ const initBookBrowser = (options) => {
   hydrateFolderCollapseStates();
   // Retain the state hook for integrations, but refreshList owns coalescing.
   listPanelState.loadListDebounced = loadList;
-  let folderImportInProgress = false;
 
   listPanelState.folderMenuActions = {
     Popup: state.Popup,
@@ -996,12 +1015,9 @@ const initBookBrowser = (options) => {
     getWorldNames: () => (state.getWorldNames ? state.getWorldNames() : state.world_names),
     getSelectedWorldInfo: () =>
       state.getSelectedWorldInfo ? state.getSelectedWorldInfo() : state.selected_world_info,
-    isFolderImporting: () => folderImportInProgress,
-    setFolderImporting: (value) => {
-      folderImportInProgress = Boolean(value);
-    },
+    isFolderImporting: () => Boolean(state.bookImport?.busy),
     openEntryManager: state.openEntryManager,
-    openImportDialog: () => bookMenuSlice?.openImportDialog(),
+    openImportDialog: folderName => state.bookImport.open(folderName),
     refreshList,
     setBookFolder,
     setBooksActive: (bookNames, isActive) =>

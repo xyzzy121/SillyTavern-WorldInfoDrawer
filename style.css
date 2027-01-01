@@ -5180,7 +5180,7 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
     grid-column: 3;
   }
 
-  #WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"]) .stwid--touch-button:not([hidden]) {
+  #WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"], .stwid--import-bar) .stwid--touch-button:not([hidden]) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -5199,15 +5199,15 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
     display: none;
   }
 
-  [data-sheet="move-books"] .stwid--sheet-close {
+  :is([data-sheet="move-books"], [data-sheet="import-results"]) .stwid--sheet-close {
     min-width: 2.2em;
   }
 
-  #WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"]) .stwid--touch-button:hover:enabled {
+  #WorldInfo :is(.stwid--book-selection, [data-sheet="move-books"], .stwid--import-bar) .stwid--touch-button:hover:enabled {
     background: var(--stwid-state-hover-bg);
   }
 
-  #WorldInfo .stwid--sheet[data-sheet="move-books"][open] {
+  #WorldInfo .stwid--sheet:is([data-sheet="move-books"], [data-sheet="import-results"])[open] {
     width: min(32rem, 92vw);
     max-height: 90dvh;
     min-width: 0;
@@ -5221,17 +5221,17 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
     overflow: hidden;
   }
 
-  .stwid--sheet[data-sheet="move-books"]::backdrop {
+  .stwid--sheet:is([data-sheet="move-books"], [data-sheet="import-results"])::backdrop {
     background: rgb(0 0 0 / 55%);
   }
 
-  [data-sheet="move-books"] .stwid--sheet-surface {
+  :is([data-sheet="move-books"], [data-sheet="import-results"]) .stwid--sheet-surface {
     display: flex;
     flex-direction: column;
     max-height: 88dvh;
   }
 
-  [data-sheet="move-books"] .stwid--sheet-header {
+  :is([data-sheet="move-books"], [data-sheet="import-results"]) .stwid--sheet-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -5239,9 +5239,113 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
     border-bottom: 1px solid var(--SmartThemeBorderColor);
   }
 
-  [data-sheet="move-books"] .stwid--sheet-body {
+  :is([data-sheet="move-books"], [data-sheet="import-results"]) .stwid--sheet-body {
     padding: 0.75em 1em;
     overflow: auto;
+  }
+}
+
+/* Imports remain visible when Tools closes or the editor replaces the list. */
+#WorldInfo > .stwid--import-bar,
+#WorldInfo .stwid--import-bar [hidden] {
+  display: none;
+}
+
+body.stwid-- #WorldInfo > .stwid--import-bar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--stwid-gap-s);
+  padding: var(--stwid-gap-m);
+  border-bottom: 1px solid var(--SmartThemeBorderColor);
+  background: var(--stwid-state-selected-bg);
+  overflow-wrap: anywhere;
+}
+
+.stwid--import-info {
+  flex: 1 1 12em;
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.stwid--import-info span {
+  display: inline-block;
+}
+
+.stwid--import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--stwid-gap-s);
+}
+
+.stwid--import-bar progress {
+  display: block;
+  width: 100%;
+  height: 0.5em;
+  margin-top: var(--stwid-gap-xs);
+  accent-color: var(--SmartThemeQuoteColor);
+}
+
+.stwid--import-bar .stwid--touch-button {
+  padding-inline: 0.7em;
+}
+
+#WorldInfo .stwid--import-bar .stwid--import-retry {
+  font-weight: 600;
+  border-color: var(--SmartThemeQuoteColor);
+  background: var(--stwid-state-selected-bg-strong);
+}
+
+.stwid--import-result {
+  display: grid;
+  gap: 0.15em;
+  padding-block: 0.55em;
+  border-bottom: 1px solid var(--SmartThemeBorderColor);
+  overflow-wrap: anywhere;
+}
+
+.stwid--import-result span::first-letter {
+  text-transform: uppercase;
+}
+
+.stwid--import-result[data-status="failed"] span {
+  color: var(--SmartThemeQuoteColor);
+}
+
+.stwid--import-prompt {
+  overflow-wrap: anywhere;
+}
+
+.stwid--import-prompt .stwid--import-version {
+  display: grid;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  padding: 0.6em;
+  gap: 0.2em;
+  white-space: normal;
+  color: inherit;
+}
+
+@media (max-width: 1000px) {
+  body.stwid-- #WorldInfo > .stwid--import-bar:not([hidden]) {
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
+
+  .stwid--import-actions,
+  .stwid--import-bar .stwid--touch-button {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+
+  dialog.popup:has(.stwid--import-prompt) .popup-controls {
+    flex-wrap: wrap;
+  }
+
+  dialog.popup:has(.stwid--import-prompt) .popup-controls .menu_button {
+    min-height: 44px;
+    white-space: normal;
   }
 }
 
@@ -5369,12 +5473,16 @@ body.stwid--ams-disabled .stwid--editor .inline-drawer:has(> .userSettingsInnerE
   margin-top: 0.2em;
 }
 
-#WorldInfo [data-sheet="move-books"] .stwid--sheet-footer {
+#WorldInfo :is([data-sheet="move-books"], [data-sheet="import-results"]) .stwid--sheet-footer:not(:empty) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
   gap: 0.5em;
   padding: 0.65em 0.9em;
   border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+#WorldInfo [data-sheet="import-results"] .stwid--import-retry {
+  grid-column: 1 / -1;
 }
 
 .stwid--move-status {

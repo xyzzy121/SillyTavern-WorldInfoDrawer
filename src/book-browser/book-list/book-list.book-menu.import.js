@@ -1,81 +1,10 @@
-// Book/folder import dialog flows (file picker wiring, JSON parsing,
-// per-book create-and-rollback) for the book context menu.
-
-const createImportDialogResolver = (resolve, abortController) => {
-  let isDone = false;
-  let timeoutId = null;
-
-  const finish = (value) => {
-    if (isDone) return;
-    isDone = true;
-    abortController.abort();
-    clearTimeout(timeoutId);
-    resolve(value);
-  };
-
-  return {
-    finish,
-    isDone: () => isDone,
-    setTimeoutId: (nextTimeoutId) => {
-      timeoutId = nextTimeoutId;
-    },
-  };
-};
-
-const readImportedJsonFile = async (input, finish) => {
-  const [file] = input.files ?? [];
-  if (!file) {
-    finish(null);
-    return;
-  }
-  try {
-    finish(JSON.parse(await file.text()));
-  } catch {
-    finish(null);
-  }
-};
-
-const watchImportDialogCancel = (input, finish) => () => {
-  setTimeout(() => {
-    if ((input.files?.length ?? 0) === 0) {
-      finish(null);
-    }
-  }, 0);
-};
-
+// Import Folder handles exported bundles. Individual books use the multi-file picker.
 export const createBookImportHandlers = ({
   listPanelState,
   state,
-  coreUiSelectors,
   folderDeps,
   refreshList,
 }) => {
-  const openImportDialog = () => {
-    const input = document.querySelector(coreUiSelectors.importFileInput);
-    if (!input) return null;
-
-    return new Promise((resolve) => {
-      const abortController = new AbortController();
-      const dialogResolver = createImportDialogResolver(resolve, abortController);
-      const onChange = () => readImportedJsonFile(input, dialogResolver.finish);
-      const onWindowFocus = watchImportDialogCancel(input, dialogResolver.finish);
-
-      input.value = '';
-      input.addEventListener('change', onChange, { once: true, signal: abortController.signal });
-      window.addEventListener('focus', onWindowFocus, {
-        once: true,
-        signal: abortController.signal,
-      });
-      dialogResolver.setTimeoutId(setTimeout(() => dialogResolver.finish(null), 15000));
-
-      try {
-        input.click();
-      } catch {
-        dialogResolver.finish(null);
-      }
-    });
-  };
-
   const parseFolderImportPayload = async (file) => {
     if (!file) return null;
     let payload;
@@ -197,7 +126,6 @@ export const createBookImportHandlers = ({
   };
 
   return {
-    openImportDialog,
     openFolderImportDialog,
   };
 };

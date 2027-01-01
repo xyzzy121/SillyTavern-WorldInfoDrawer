@@ -1,5 +1,49 @@
 # WorldInfoDrawer validation
 
+## January 1, 2027 — importing several lorebooks
+
+The [import walkthrough](tests/mobile/README.md#importing-books-on-a-phone)
+uses the Drawer running in a disposable SillyTavern 1.20.1 profile. All
+books, assignments and chat text in these checks were synthetic.
+
+- Node 26.2.0 passed all 276 Drawer tests with
+  `node --experimental-vm-modules --test tests/*.test.mjs`. The
+  [15 import tests](tests/book-import.test.mjs) include an initial run of
+  six existing books followed by seven new ones. The new books finished
+  while the first decision was pending. In a separate 100-file selection,
+  cancelling with four uploads in flight left the other 96 files unread.
+- The [browser checks](tests/mobile/book-imports.spec.mjs) used the actual
+  Drawer controls and the host's import endpoint. They read books back from
+  the server, counted requests and reloaded the page to check placement.
+  They covered two individual replacement prompts, including over chat,
+  duplicate versions, invalid files, retries, pending edits and a single
+  Agnai conversion. One check discarded the response after the server
+  accepted the upload. Retry recognized the saved data and sent no second
+  write. A separate check held four upload requests open together and
+  cancelled the remaining three.
+- The [assignment check](tests/mobile/verify-primary-assignments.mjs)
+  replaced two hidden books with Hide Primary Lorebooks enabled. Both
+  stayed in the same folder. The primary and additional character, chat and
+  persona links remained in the saved data and in all four native pickers
+  after a reload.
+
+Playwright 1.64.0 passed 72 distinct import cases. The 12 scenarios ran in
+Chromium at 320 × 568, 390 × 844 and 1440 × 1000, and in WebKit at
+390 × 844, 844 × 390 and 1440 × 1000. The latest runs also passed 18
+related checks for moving books, Tools, Entry Manager and primary visibility.
+A separate two-book folder export imported through **Import Folder** in
+both engines at 390 × 844 using its single-file picker.
+
+An early test closed the page before SillyTavern saved the restored global
+selection. This left the sample book active for the next visibility check.
+The test now waits for the server to confirm the original selection. The
+activation test passed again on all six layouts. The visibility check passed
+immediately after it on all four touch layouts with a fresh profile.
+
+Playwright checks that the browser requests multiple selection and supplies
+the files directly. The [Android device check](tests/mobile/README.md#importing-multiple-books)
+still requires a physical phone and its file provider.
+
 ## December 29, 2026 — moving several books to one folder
 
 These checks used disposable SillyTavern 1.20.1 profiles, synthetic books

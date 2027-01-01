@@ -87,19 +87,13 @@ function createCreateBookButton({
   return createBookButton;
 }
 
-function createImportBookButton() {
-  const importBookButton = document.createElement('div');
+function createImportBookButton(getListPanelApi) {
+  const importBookButton = document.createElement('button');
+  importBookButton.type = 'button';
   importBookButton.classList.add('menu_button', 'fa-solid', 'fa-fw', 'fa-file-import');
   importBookButton.title = IMPORT_BOOK_LABEL;
   importBookButton.setAttribute('aria-label', IMPORT_BOOK_LABEL);
-  importBookButton.addEventListener('click', () => {
-    const importFileInput = document.querySelector('#world_import_file');
-    if (!importFileInput) {
-      console.warn('[STWID] Native #world_import_file not found; import click ignored.');
-      return;
-    }
-    importFileInput.click();
-  });
+  importBookButton.addEventListener('click', () => getListPanelApi()?.openImportDialog());
 
   return importBookButton;
 }
@@ -167,7 +161,7 @@ export const createLorebooksTabContent = ({
       getListPanelApi,
     }),
   );
-  lorebooksGroup.append(createImportBookButton());
+  lorebooksGroup.append(createImportBookButton(getListPanelApi));
   lorebooksGroup.append(createCollapseAllToggle({ dom, cache, getListPanelApi }));
 
   root.append(lorebooksGroup);

@@ -88,6 +88,37 @@ async function moveAssignedBooks() {
   for (const name of [primary, extra]) assert.equal((await readBook(page, name)).metadata.folder, folder);
 }
 
+async function replaceAssignedBooks() {
+  await openDrawer(page);
+  const files = await Promise.all([primary, extra].map(async name => {
+    const data = await readBook(page, name);
+    data.entries[0].content = 'Replaced ' + name;
+    delete data.metadata;
+    return { name: name + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) };
+  }));
+  await openSheet(page, 'tools');
+  await expect(page.locator('#stwid-show-primary-lorebooks')).not.toBeChecked();
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'), page.locator('[aria-label="Import Book"]:visible').tap(),
+  ]);
+  await picker.setFiles(files);
+  const prompt = page.locator('dialog[open]:not([closing])').filter({ has: page.locator('.stwid--import-prompt') });
+  const names = [];
+  for (let i = 0; i < 2; i++) {
+    names.push(await prompt.locator('strong').innerText());
+    await prompt.locator('.popup-button-ok').tap();
+  }
+  assert.deepEqual(names.sort(), [primary, extra].sort());
+  await expect(page.locator('.stwid--import-bar')).toContainText('2 replaced');
+  for (const name of names) {
+    const saved = await readBook(page, name);
+    assert.equal(saved.entries[0].content, 'Replaced ' + name);
+    assert.equal(saved.metadata.folder, prefix + ' Folder');
+    await expect(book(page, name)).toHaveClass(/stwid--filter-visibility/);
+  }
+  await page.locator('.stwid--drawer-close').click();
+}
+
 async function assignment(type, name, verifyOnly = false) {
   await page.evaluate(async type => {
     if (type === 'chat') {
@@ -196,6 +227,12 @@ try {
   await moveAssignedBooks();
   assert.deepEqual(await readBack(avatar), expected);
   console.log('Moving both books preserved all four assignments.');
+  await reloadHost(page);
+  await selectTarget(avatar);
+  await checkHidden();
+  await replaceAssignedBooks();
+  assert.deepEqual(await readBack(avatar), expected);
+  console.log('Replacing both hidden books preserved folders and all four assignments.');
   await reloadHost(page);
   await selectTarget(avatar);
   await checkHidden();

@@ -18,7 +18,7 @@ export default defineConfig({
     },
   }))).concat(['chromium', 'webkit'].map(browserName => ({
     name: `${browserName}-desktop`,
-    testMatch: 'book-moves.spec.mjs',
+    testMatch: ['book-moves.spec.mjs', 'book-imports.spec.mjs'],
     use: { browserName, viewport: { width: 1440, height: 1000 }, isMobile: false, hasTouch: false },
   }))),
 });

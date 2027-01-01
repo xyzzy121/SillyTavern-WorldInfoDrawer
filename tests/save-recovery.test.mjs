@@ -65,10 +65,13 @@ test('overlapping saves serialize per book, coalesce edits to the latest payload
   values.A = 3;
   const third = enqueue('A').then(() => settled.push('third'));
   const independent = enqueue('B');
+  const idle = enqueue.whenIdle('A');
+  assert.ok(idle);
   assert.deepEqual(writes.map(({ name }) => name), ['A', 'B']);
   assert.equal(writes[0].payload.entries[0].content, '1');
   writes[1].gate.resolve();
   await independent;
+  assert.equal(enqueue.whenIdle('B'), undefined);
   assert.equal(active.get('A'), 1, 'Another book may finish while A is still saving');
   writes[0].gate.resolve();
   await turn();
@@ -76,8 +79,10 @@ test('overlapping saves serialize per book, coalesce edits to the latest payload
     ['A', '1'], ['B', '10'], ['A', '3'],
   ]);
   assert.deepEqual(settled, [], 'All overlapping callers wait for the latest write');
+  assert.equal(enqueue.whenIdle('A'), idle, 'Imports wait for the coalesced write too');
   writes[2].gate.resolve();
-  await Promise.all([first, second, third]);
+  await Promise.all([first, second, third, idle]);
+  assert.equal(enqueue.whenIdle('A'), undefined);
   assert.equal(settled.length, 3);
   assert.deepEqual(errors, []);
   assert.deepEqual(toasts, []);

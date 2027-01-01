@@ -43,6 +43,7 @@ The compact layout applies automatically at widths up to 1,000 CSS pixels, inclu
 
 - **Search** stays above the list. Check **Entries** to include titles and keywords once you type two characters. The × clears your query. **Tools** groups lorebook, folder, visibility, sorting and settings controls. Its badge counts active filters, including hidden primary lorebooks. You can still hide individual tabs in Extension Settings.
 - Open the **three-dot menu** beside a book or folder to see its full name and choose **New Entry** or **New Book in Folder**. The activation checkbox and expand button stay in the list.
+- **Import several books** with **Tools → Lorebooks → Import Book**. To put them in a folder, use its **⋯ → Import Into Folder** menu. [See how replacements work](#import-several-lorebooks).
 - **Move several books** with **Tools → Folders → Select books**. You can also start with **⋯ → Select book** on the first book. [See how the selection works](#move-several-books-to-one-folder).
 - **Tap an entry’s text** to edit its title, primary keywords and content. Use **Focus** for more writing space. Expand the four sections below the content for activation, matching, recursion, timing and other settings. If changes haven’t saved, **Back to Books** keeps your draft open and shows a warning. The switch on an entry row toggles it. Its three-dot menu lets you edit, select or change strategy.
 - **Check an entry** to start selecting. Tap other rows in the same book to add or remove them. For a range, select the first entry, tap **Range**, then tap the last one. This includes offscreen matches and skips filtered entries. Earlier selections survive a search. Tap **Range** again to cancel the pending range or **Done** to clear the selection.
@@ -58,6 +59,20 @@ Close a sheet using its ×, the backdrop or Escape. Scrolling the sheet keeps it
 - Move selected entries between lorebooks with less clicking and less scrolling.
 - Use Book Visibility presets to control what appears in the list, with `All Books` as the default view.
 - Hover book source icons to see which active character or persona is linked to that lorebook.
+
+### Import several lorebooks
+
+1. Choose **Lorebooks → Import Book** on desktop or **Tools → Lorebooks → Import Book** on a phone. To send every selected book to a particular folder, choose **⋯ → Import Into Folder** on that folder.
+2. Select one or more SillyTavern lorebooks in the file picker and open them. On Android, try pressing and holding the first file, then tap the others. Some file pickers only offer single selection.
+3. If a name already exists, choose **Replace** or **Skip** for that book. Two updates get two separate prompts. Other files keep uploading while you decide, even if you close the Drawer. If several files match the same book, pick one version first.
+
+**Import Book** keeps an existing book in its current folder or leaves it unfiled. **Import Into Folder** places new books and approved replacements in the chosen folder. Replacements keep the original name, active status, character, chat and persona assignments, and Book Sort preference. The uploaded file supplies the entries and their manual order.
+
+**Cancel remaining** stops queued uploads. Requests already sent can still finish. Choose **Review** for per-file results or **Retry failed** to retry interrupted transfers. If the original changed, you’ll be asked again. Save pending edits before retrying. Starting another import replaces the previous summary.
+
+Select multiple files only for SillyTavern JSON lorebooks (`.json` or `.lorebook`). Import other supported formats one at a time. Use **Import Folder** for a folder export.
+
+[See the replacement prompt and results on a phone](tests/mobile/README.md#importing-books-on-a-phone).
 
 ### 📁 Lorebook folders
 

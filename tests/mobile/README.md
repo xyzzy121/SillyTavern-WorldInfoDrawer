@@ -1,5 +1,20 @@
 # Mobile browser regression tests
 
+## Importing books on a phone
+
+The user selects four SillyTavern lorebooks. Two already exist. While the
+first prompt is open, one new book uploads and a simulated server error
+interrupts the other. The user replaces *Coastal Trade Routes*, skips
+*Coastal Atlas* and retries *Coastal Towns*. The three other files are
+untouched by the retry.
+
+| First replacement | Summary | Review |
+| --- | --- | --- |
+| ![Two files finished while the first prompt is open](screenshots/import-replace.png) | ![Per-status counts and three actions](screenshots/import-summary.png) | ![File results with a retry for Coastal Towns](screenshots/import-results.png) |
+
+These screenshots use synthetic data in Chromium at 390 × 844 CSS pixels.
+See the [import checks](#importing-multiple-books) to reproduce the workflow.
+
 ## Moving books on desktop and mobile
 
 In this example, the user checks two books in Geography, adds *Coastal
@@ -108,11 +123,40 @@ and keyboard interaction, run
 npm test -- performance-regressions.spec.mjs --project=chromium-390x844 --project=webkit-390x844 --grep 'manager first interaction'
 ```
 
+### Importing multiple books
+
+Run [the import cases](book-imports.spec.mjs) against the isolated host.
+
+```powershell
+npm test -- book-imports.spec.mjs
+```
+
+To run the six projects used for [import validation](../../VALIDATION.md), use
+
+```powershell
+npm test -- book-imports.spec.mjs --project=chromium-320x568 --project=chromium-390x844 --project=chromium-desktop --project=webkit-390x844 --project=webkit-844x390 --project=webkit-desktop
+```
+
+The tests open the real **Import Book** and **Import Into Folder** controls.
+They pass files to the browser picker and check the stored JSON, request counts,
+replacement prompts, progress, retries and folder placement. They include a
+pending editor save, a bulk edit with Entry Manager open, a lost upload receipt,
+a cancelled picker, two replacement prompts over an unsent chat draft and a
+single Agnai conversion. One test holds four requests open together and checks
+that cancelling the queue stops the next three.
+
+Playwright supplies the selected files. To check Android's own picker, open
+the test host on a phone, long-press one SillyTavern JSON file and select
+two more. Use two existing books and one new name. Leave the first prompt
+open until the new book finishes. Replace one book, skip the other, then
+check **Review** and reload to verify the results. Repeat using the folder
+menu. Multiple selection depends on the Android file provider.
+
 ### Moving multiple books
 
 Run the 15 book move cases in both engines across all seven touch sizes
 and the dedicated 1440 × 1000 desktop projects. The desktop projects
-use mouse and keyboard input and run only this file.
+use mouse and keyboard input and cover book moves and imports.
 
 ```powershell
 npm test -- book-moves.spec.mjs
@@ -182,6 +226,7 @@ The separate persistence check requires the Mobile QA fixtures. It creates
 two lorebooks, three characters and chat data and changes the synthetic
 persona's lorebook. It reveals the two primary books, moves them into a new
 folder and checks their assignments on the server before and after the move.
-It reopens all four assignment menus after a reload. It restores the persona
+It replaces both books while hidden, verifies the new entries and folders,
+and reopens all four assignment menus after a reload. It restores the persona
 setting and leaves the created test data in the disposable profile. Run it
 separately from all other tests on that profile.

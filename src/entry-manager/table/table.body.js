@@ -35,7 +35,7 @@ export function createBookSaveSerializer(saveWorldInfo, buildSavePayload, canSav
     inFlightByBook.delete(bookName);
   }
 
-  return async function enqueueSave(bookName) {
+  async function enqueueSave(bookName) {
     // Snapshot the latest accepted edit while its book is eligible. A later
     // scope switch cannot revoke it or add hidden changes to the payload.
     if (!canSaveBook(bookName)) return false;
@@ -52,7 +52,9 @@ export function createBookSaveSerializer(saveWorldInfo, buildSavePayload, canSav
       active.promise = runSave(bookName);
     }
     await active.promise;
-  };
+  }
+  enqueueSave.whenIdle = bookName => inFlightByBook.get(bookName)?.promise;
+  return enqueueSave;
 }
 
 function getEntryEditTemplates() {

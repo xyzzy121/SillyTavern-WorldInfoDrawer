@@ -24,6 +24,7 @@ import { mountMobileSelection } from './book-browser/book-list/mobile-selection.
 import { initSplitter } from './drawer.splitter.js';
 import { initEditorPanel } from './editor-panel/editor-panel.js';
 import { initBookBrowser } from './book-browser/book-browser.js';
+import { createBookImporter } from './book-browser/book-import-ui.js';
 import { connectPrimaryLorebooks } from './book-browser/primary-lorebooks.js';
 import { initEntryManager } from './entry-manager/entry-manager.js';
 import {
@@ -108,6 +109,7 @@ const createDrawerRuntimeState = ({ saveWorldInfo, wiHandlerApi }) => {
   const activationBlockParent = activationBlock?.parentElement;
   const entryStateSaveQueueByBook = new Map();
   dom.hasPendingBookSave = () => entryStateSaveQueueByBook.size > 0;
+  dom.waitForBookSave = name => entryStateSaveQueueByBook.get(name);
   // Every write to one book chains after the previous one — whatever it is —
   // so two saves to the same book can never interleave.
   const enqueueBookSave = (
@@ -315,7 +317,13 @@ const buildAndAttachDrawerDom = ({
 
   wireMobileBackButton({ dom, editorPanelApi, getCurrentEditor, mobileBackBtn });
 
+  const bookImport = createBookImporter({
+    dom, cache, getCurrentEditor, editorPanelApi, enqueueBookSave, wiHandlerApi,
+    getListPanelApi: () => setListPanelApi.current,
+  });
+  dom.order.importing = bookImport.writing;
   const listPanelApi = initBookBrowser({
+    bookImport,
     editorPanel: editorPanelApi,
     closeMobileSheet,
     primaryLorebooks,
@@ -510,7 +518,11 @@ const mountDrawerUI = ({
   const { openEntryManager, refreshEntryManagerScope } = initDrawerEntryManager({
     dom,
     cache,
-    saveWorldInfo,
+    // Bulk edits and display-order saves bypass the table's cell serializer.
+    // Include those writes when an import waits for a book to finish saving.
+    saveWorldInfo: (name, ...args) => dom.order.importing?.has(name)
+      ? Promise.resolve(false)
+      : enqueueBookSave(name, () => saveWorldInfo(name, ...args)),
     wiHandlerApi,
     getListPanelApi: () => listPanelApiRef.current,
     getEditorPanelApi: () => editorPanelApiRef.current,

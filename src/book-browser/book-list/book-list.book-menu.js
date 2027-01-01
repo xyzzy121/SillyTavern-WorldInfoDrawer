@@ -242,7 +242,6 @@ const createBookMenuUiHelpers = ({
 const createBookMenuSlice = ({
   listPanelState,
   runtime: state,
-  coreUiSelectors,
   coreUiActionSelectors,
   folderDeps,
   setSelectedBookInCoreUi,
@@ -262,7 +261,6 @@ const createBookMenuSlice = ({
   const importHandlers = createBookImportHandlers({
     listPanelState,
     state,
-    coreUiSelectors,
     folderDeps,
     refreshList,
   });
@@ -312,7 +310,6 @@ const createBookMenuSlice = ({
     deleteBook: crudHandlers.deleteBook,
     duplicateBookIntoFolder: crudHandlers.duplicateBookIntoFolder,
     openFolderImportDialog: importHandlers.openFolderImportDialog,
-    openImportDialog: importHandlers.openImportDialog,
   };
 };
 

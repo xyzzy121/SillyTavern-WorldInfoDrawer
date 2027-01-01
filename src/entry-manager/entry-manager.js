@@ -375,8 +375,10 @@ export const initEntryManager = ({
   const setScopedBookNames = (scope) => {
     scopedBookNames = scope;
   };
-  dom.order.canSaveBook = (name) =>
-    scopedBookNames?.includes(name) && !getListPanelApi()?.isPrimaryBookHidden?.(name);
+  const inScope = name => scopedBookNames?.includes(name) &&
+    !getListPanelApi()?.isPrimaryBookHidden?.(name);
+  // Incoming versions still reconcile the table while local edits are locked.
+  dom.order.canSaveBook = name => inScope(name) && !dom.order.importing?.has(name);
   const {
     ensureCustomDisplayIndex,
     getEntryManagerEntries: getBaseEntryManagerEntries,
@@ -441,7 +443,7 @@ export const initEntryManager = ({
   let committedChangeBatch;
   registerEntryChangeHook((book, uid, entry, changedFields) => {
     const model = dom.order.model;
-    if (!model?.current() || dom.order.canSaveBook(book) === false) return;
+    if (!model?.current() || !inScope(book)) return;
     // A host update can arrive during the builder's time-budget yield. Do
     // not sort a partially populated scope or consume stale entry references.
     if (!model.render) {

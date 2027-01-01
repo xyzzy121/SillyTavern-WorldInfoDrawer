@@ -16,6 +16,7 @@ export {
   deleteWorldInfoEntry,
   getFreeWorldName,
   getWorldEntry,
+  importWorldInfo,
   loadWorldInfo,
   onWorldInfoChange,
   originalWIDataKeyMap,
@@ -36,6 +37,7 @@ export {
   delay,
   download,
   getCharaFilename,
+  getSanitizedFilename,
   getSortableDelay,
   isTrueBoolean,
 } from '../../../../../utils.js';

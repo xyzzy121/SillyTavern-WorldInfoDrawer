@@ -7,16 +7,6 @@ import {
   setFolderInMetadata,
 } from './book-folders.lorebook-folders.js';
 
-const hasFolderImportPayload = (payload) => {
-  const books = payload?.books;
-  return Boolean(books && typeof books === 'object' && !Array.isArray(books));
-};
-
-const getFolderImportBookNames = (payload) => {
-  if (!hasFolderImportPayload(payload)) return [];
-  return Object.keys(payload.books);
-};
-
 const collectFailedBookOperations = async (bookNames, runBookOperation, buildFailureMessage) => {
   const failedBookNames = [];
   for (const bookName of bookNames) {
@@ -31,72 +21,6 @@ const collectFailedBookOperations = async (bookNames, runBookOperation, buildFai
     }
   }
   return failedBookNames;
-};
-
-const waitForImportedBooksToStabilize = async (getWorldNames, updatePromise) => {
-  const hasUpdate = await Promise.race([
-    updatePromise ? updatePromise.then(() => true) : Promise.resolve(false),
-    new Promise((resolve) => setTimeout(() => resolve(false), 15000)),
-  ]);
-  if (!hasUpdate) {
-    return false;
-  }
-
-  const deadline = Date.now() + 4000;
-  let lastSnapshot = getWorldNames().slice().sort();
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    const nextSnapshot = getWorldNames().slice().sort();
-    const unchanged =
-      nextSnapshot.length === lastSnapshot.length &&
-      nextSnapshot.every((value, index) => value === lastSnapshot[index]);
-    if (unchanged) break;
-    lastSnapshot = nextSnapshot;
-  }
-
-  return true;
-};
-
-const matchImportedBookNames = (expectedBookNames, beforeNames, afterNames) => {
-  const newNames = afterNames.filter((name) => !beforeNames.has(name));
-  const importPrefixes = expectedBookNames.map((name) => `${name} (imported`);
-  const attributedNames = expectedBookNames.length
-    ? newNames.filter(
-        (name) =>
-          expectedBookNames.includes(name) ||
-          importPrefixes.some((prefix) => name.startsWith(prefix)),
-      )
-    : [];
-  const unmatchedNames = newNames.filter((name) => !attributedNames.includes(name));
-  return { attributedNames, unmatchedNames };
-};
-
-const moveImportedBooksIntoFolder = async (
-  attributedNames,
-  folderName,
-  menuActions,
-  unmatchedNames,
-) => {
-  const failedMoveNames = await collectFailedBookOperations(
-    attributedNames,
-    (bookName) => menuActions.setBookFolder(bookName, folderName),
-    (bookName) => `[STWID] Failed to move imported book "${bookName}" into folder "${folderName}".`,
-  );
-  const movedCount = Math.max(attributedNames.length - failedMoveNames.length, 0);
-
-  if (unmatchedNames.length) {
-    toastr.info(
-      `Moved ${movedCount} books to folder "${folderName}". Could not identify: ${summarizeBookNames(unmatchedNames)}.`,
-    );
-  }
-  if (failedMoveNames.length) {
-    toastr.warning(
-      `Import partially completed (${movedCount}/${attributedNames.length} identified books moved). Failed: ${summarizeBookNames(failedMoveNames)}.`,
-    );
-  }
-  if (attributedNames.length) {
-    await menuActions.refreshList?.();
-  }
 };
 
 const moveBooksOutOfFolder = async (bookNames, menuActions, folderName) => {
@@ -191,56 +115,8 @@ const renameFolderAction = async ({ folderName, menuActions }) => {
   await menuActions.refreshList?.();
 };
 
-const importFolderAction = async ({ folderName, menuActions }) => {
-  if (!menuActions?.openImportDialog || !menuActions?.getWorldNames) return;
-
-  if (menuActions.isFolderImporting?.()) return;
-  menuActions.setFolderImporting?.(true);
-
-  try {
-    const beforeNames = new Set(menuActions.getWorldNames());
-    const updatePromise = menuActions.waitForWorldInfoUpdate?.();
-    const importPayload = await menuActions.openImportDialog();
-    if (!importPayload) return;
-    const expectedBookNames = getFolderImportBookNames(importPayload);
-    if (!expectedBookNames.length) {
-      toastr.warning(
-        'This import format cannot be attributed safely. New books will not be auto-moved into the folder.',
-      );
-      return;
-    }
-    const hasUpdate = await waitForImportedBooksToStabilize(
-      menuActions.getWorldNames,
-      updatePromise,
-    );
-    if (!hasUpdate) {
-      console.warn(
-        `[STWID] Folder import timed out waiting for WORLDINFO_UPDATED for folder "${folderName}".`,
-      );
-      toastr.warning('Import did not complete in time. No books were moved into the folder.');
-      return;
-    }
-
-    await menuActions.refreshList?.();
-    const afterNames = menuActions.getWorldNames();
-    const { attributedNames, unmatchedNames } = matchImportedBookNames(
-      expectedBookNames,
-      beforeNames,
-      afterNames,
-    );
-
-    if (!attributedNames.length) {
-      toastr.warning(
-        'Import finished, but new books could not be confidently identified. No books were moved into the folder.',
-      );
-      return;
-    }
-
-    await moveImportedBooksIntoFolder(attributedNames, folderName, menuActions, unmatchedNames);
-  } finally {
-    menuActions.setFolderImporting?.(false);
-  }
-};
+const importFolderAction = ({ folderName, menuActions }) =>
+  menuActions?.openImportDialog?.(folderName);
 
 const exportFolderAction = ({ folderName, menuActions }) => {
   if (!menuActions?.download || !menuActions?.buildSavePayload) return;
